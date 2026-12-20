@@ -1,8 +1,13 @@
 {
   "name": "raz-store",
-  "version": "2.0.0",
+  "version": "3.0.0",
   "private": true,
   "description": "Store personnel d'applications signées et vérifiées",
-  "engines": { "node": ">=22.13" },
-  "scripts": { "start": "node --no-warnings server.js" }
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node --no-warnings server.js",
+    "test": "node --no-warnings --test test/*.test.js"
+  }
 }

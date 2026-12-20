@@ -19,9 +19,10 @@ function login(need2fa) {
 
 async function shell() {
   const stats = await api('/api/admin/stats');
-  const tabs = [['apps', 'Apps'], ['new', 'Publier'], ['reviews', 'Avis'], ['stats', 'Statistiques'], ['security', 'Sécurité']];
+  const tabs = [['apps', 'Apps'], ['new', 'Publier'], ['reviews', 'Avis'], ['reports', 'Signalements'], ['stats', 'Statistiques'], ['security', 'Sécurité'], ['audit', 'Journal']];
+  const badges = { reviews: stats.pending, reports: stats.reports };
   view.innerHTML = `<div class="adm-head"><h1>Admin</h1><button class="btn ghost" id="out">Déconnexion</button></div>
-    <nav class="tabs">${tabs.map(([k, l]) => `<button class="chip" data-t="${k}" aria-pressed="${k === tab}">${l}${k === 'reviews' && stats.pending ? `<span class="badge">${stats.pending}</span>` : ''}</button>`).join('')}</nav>
+    <nav class="tabs">${tabs.map(([k, l]) => `<button class="chip" data-t="${k}" aria-pressed="${k === tab}">${l}${badges[k] ? `<span class="badge">${badges[k]}</span>` : ''}</button>`).join('')}</nav>
     <div id="pane"></div>`;
   $('#out').onclick = async () => { await api('/api/logout', { method: 'POST' }); login(); };
   view.querySelector('.tabs').onclick = e => { const b = e.target.closest('[data-t]'); if (b) { tab = b.dataset.t; shell(); } };
@@ -49,6 +50,19 @@ const PANES = {
       if (del) act(() => api('/api/admin/reviews/' + del, { method: 'DELETE' }), 'Commentaire supprimé');
     };
   },
+  async reports() {
+    const list = await api('/api/admin/reports');
+    const R = { malware: 'Logiciel malveillant', bug: 'Bug', content: 'Contenu inapproprié', other: 'Autre' };
+    $('#pane').innerHTML = `<div class="list">${list.map(r => `<div class="line"><div><b>${esc(r.app)}</b> · <span class="${r.handled ? 'muted' : 'tag-new'}">${R[r.reason] || esc(r.reason)}</span>
+      <small> · ${fmtDate(r.createdAt)}${r.handled ? ' · traité' : ''}</small>${r.message ? `<p>${esc(r.message)}</p>` : ''}</div>
+      <a class="btn ghost small" href="/app/${r.appId}">Voir l'app</a>${r.handled ? '' : `<button class="btn primary small" data-done="${r.id}">Marquer traité</button>`}</div>`).join('') || '<p class="muted">Aucun signalement.</p>'}</div>`;
+    $('#pane').onclick = e => { const id = e.target.dataset.done; if (id) act(() => api(`/api/admin/reports/${id}/handled`, { method: 'POST' }), 'Signalement traité'); };
+  },
+  async audit() {
+    const list = await api('/api/admin/audit');
+    $('#pane').innerHTML = `<table class="log"><tbody>${list.map(l => `<tr><td>${new Date(l.t).toLocaleString('fr-FR')}</td><td><b>${esc(l.action)}</b>${l.detail ? ' · ' + esc(l.detail) : ''}</td><td class="muted">${esc(l.ip)}</td></tr>`).join('')}</tbody></table>`
+      || '<p class="muted">Journal vide.</p>';
+  },
   stats(s) {
     const max = Math.max(1, ...s.days.map(d => d.n)), total = s.days.reduce((n, d) => n + d.n, 0), amax = Math.max(1, ...s.apps.map(a => a.n));
     const day = d => new Date(d + 'T12:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
@@ -60,9 +74,13 @@ const PANES = {
     $('#pane').querySelectorAll('[data-h]').forEach(el => el.style.height = el.dataset.h + '%');
     $('#pane').querySelectorAll('[data-w]').forEach(el => el.style.width = el.dataset.w + '%');
   },
-  async security() {
+  async security(s) {
     const { twofa } = await api('/api/me');
-    $('#pane').innerHTML = `<div class="form"><h2>Double authentification</h2>
+    $('#pane').innerHTML = `<div class="form"><h2>Sauvegarde</h2>
+      <p class="muted">Copie automatique de la base chaque jour${s.externalBackup ? ', avec archive complète envoyée vers le stockage externe' : ' (stockage externe non configuré : voir BACKUP_S3_* dans le README)'}.
+      Dernière sauvegarde : ${s.lastBackup ? fmtDate(s.lastBackup) : 'aucune pour l’instant'}.</p>
+      <p><a class="btn ghost" href="/api/admin/backup" download>Télécharger une sauvegarde complète</a></p></div>
+      <div class="form"><h2>Double authentification</h2>
       <p class="muted">${twofa ? 'Active : un code à 6 chiffres est demandé à chaque connexion.' : 'Inactive. Activez-la pour qu’un mot de passe volé ne suffise pas.'}</p>
       <div id="tf">${twofa ? `<label>Code actuel pour désactiver<input name="code" inputmode="numeric" maxlength="6"></label><p><button class="btn danger" id="off">Désactiver</button></p>`
         : '<p><button class="btn primary" id="setup">Activer</button></p>'}</div></div>`;
@@ -92,16 +110,35 @@ const FIELDS = cur => `
   <label>Quoi de neuf<textarea name="notes" rows="3" maxlength="2000" placeholder="Corrections, nouveautés…"></textarea></label>`;
 
 function form(cur) {
-  $('#pane').innerHTML = `<form class="form" id="pf">${FIELDS(cur)}<p class="cta"><button class="btn primary" id="go">${cur ? 'Enregistrer' : 'Publier'}</button></p></form>`;
+  $('#pane').innerHTML = `<form class="form" id="pf">${FIELDS(cur)}<div class="progress" hidden><i></i></div><p class="cta"><button class="btn primary" id="go">${cur ? 'Enregistrer' : 'Publier'}</button></p></form>`;
   $('#pf').onsubmit = async e => {
     e.preventDefault();
     const fd = new FormData(e.target); if (cur) fd.append('id', cur.id);
-    for (const k of ['file', 'icon']) if (!fd.get(k)?.size) fd.delete(k);
+    const file = fd.get('file'); fd.delete('file');
+    if (!fd.get('icon')?.size) fd.delete('icon');
     if (!fd.getAll('shots').some(f => f.size)) fd.delete('shots');
-    const go = $('#go'); go.disabled = true; go.textContent = 'Vérification et signature…';
-    try { await api('/api/admin/apps', { method: 'POST', body: fd }); toast(cur ? 'App mise à jour' : 'App publiée'); cur ? edit(cur.id) : (tab = 'apps', reload()); }
+    const go = $('#go'); go.disabled = true;
+    try {
+      if (file?.size) { // le gros fichier part seul, en flux, avec une barre de progression
+        go.textContent = 'Envoi du fichier…';
+        const { token } = await upload(file, $('#pf .progress'));
+        fd.append('upload', token); fd.append('filename', file.name);
+      }
+      go.textContent = 'Vérification et signature…';
+      await api('/api/admin/apps', { method: 'POST', body: fd }); toast(cur ? 'App mise à jour' : 'App publiée'); cur ? edit(cur.id) : (tab = 'apps', reload()); }
     catch (err) { toast(err.message); go.disabled = false; go.textContent = cur ? 'Enregistrer' : 'Publier'; }
   };
+}
+
+function upload(file, bar) {
+  return new Promise((ok, ko) => {
+    const x = new XMLHttpRequest(); bar.hidden = false;
+    x.open('POST', '/api/admin/uploads'); x.responseType = 'json';
+    x.upload.onprogress = e => { if (e.lengthComputable) bar.firstElementChild.style.width = (e.loaded / e.total * 100) + '%'; };
+    x.onload = () => { bar.hidden = true; x.status < 300 ? ok(x.response) : ko(new Error(x.response?.error || 'Envoi refusé')); };
+    x.onerror = () => { bar.hidden = true; ko(new Error('Envoi interrompu')); };
+    x.send(file);
+  });
 }
 
 async function edit(id) {

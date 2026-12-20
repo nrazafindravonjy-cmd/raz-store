@@ -1,13 +1,34 @@
 # RAZ Store
 
-Store personnel pour distribuer mes applications (Android, Windows, macOS, Linux et apps web). Node ≥ 22.13, aucune dépendance (SQLite intégré).
+Store personnel pour distribuer mes applications (Android, Windows, macOS, Linux et apps web). Node ≥ 22.13, aucune dépendance (SQLite intégré). Interface en français, anglais et malgache, installable comme une app (PWA), avec mode sombre automatique.
 
 ```bash
-ADMIN_PASSWORD='12-caracteres-minimum' VIRUSTOTAL_API_KEY='optionnel' npm start
+ADMIN_PASSWORD='12-caracteres-minimum' npm start
+npm test
 ```
 
-Tout se gère sur `/admin` : publication, nouvelles versions avec notes « Quoi de neuf », captures d'écran, retrait d'une version (la précédente redevient disponible), modération des commentaires, statistiques sur 30 jours et double authentification (TOTP).
+## Variables d'environnement
 
-Contrôles appliqués à chaque fichier : vrai format vérifié, SHA-256 publié, signature Ed25519, certificat Android extrait et imposé identique d'une version à l'autre, analyse VirusTotal à la publication puis chaque jour (fichier signalé = bloqué). Une app web (zip avec `index.html`) est extraite sans chemins dangereux et servie sur `/play/<id>/` dans un bac à sable CSP : elle ne peut lire ni les cookies ni les données du store, mais elle n'a pas non plus accès à `localStorage`.
+| Variable | Rôle |
+|---|---|
+| `ADMIN_PASSWORD` | Obligatoire, 12 caractères minimum. |
+| `VIRUSTOTAL_API_KEY` | Analyse antivirus à la publication puis chaque jour. |
+| `PUBLIC_URL` | Adresse publique (`https://…`) pour les aperçus de partage, le sitemap et l'API de mise à jour. |
+| `WEBAPP_HOST` | Sous-domaine dédié aux apps web (ex. `play.mondomaine.com`) : elles y gardent leur `localStorage`. Sans lui, elles tournent en bac à sable sur le même domaine, sans stockage. |
+| `BACKUP_S3_ENDPOINT`, `BACKUP_S3_BUCKET`, `BACKUP_S3_ACCESS_KEY`, `BACKUP_S3_SECRET_KEY`, `BACKUP_S3_REGION` | Sauvegarde complète quotidienne vers un stockage compatible S3 (AWS, Cloudflare R2, Backblaze B2). |
+| `NODE_ENV=production`, `TRUST_PROXY=1` | Cookie Secure, IP réelle derrière un proxy. |
+| `DATA_DIR`, `PORT` | Dossier des données (disque persistant obligatoire) et port. |
 
-En production : `NODE_ENV=production`, `TRUST_PROXY=1` derrière un proxy, `PUBLIC_URL=https://votre-domaine` pour les aperçus de partage, HTTPS obligatoire et un disque persistant pour `data/` (ou `DATA_DIR`). Sauvegardez `data/signing-key.pem` et `data/salt` sans jamais les publier.
+## Sécurité
+
+Chaque fichier est reçu en flux sur le disque, son vrai format est vérifié, son SHA-256 publié et signé en Ed25519. Le certificat d'un APK est extrait et doit rester identique d'une version à l'autre. VirusTotal analyse chaque fichier (jusqu'à 650 Mo) puis le ré-analyse chaque jour ; un fichier signalé est bloqué. Les visiteurs peuvent vérifier un fichier téléchargé par glisser-déposer, sans qu'il quitte leur appareil.
+
+L'admin (`/admin`) est protégé par mot de passe, double authentification TOTP, sessions et limites d'essais conservées en base, protection CSRF et journal de toutes les actions. Les commentaires sont modérés et les visiteurs peuvent signaler une app.
+
+## Sauvegarde et restauration
+
+Une copie de la base est faite chaque jour dans `data/backups/` (7 jours gardés). Une archive complète (`base, clé de signature, sel, fichiers, icônes, captures`) se télécharge depuis l'admin, onglet Sécurité, ou part chaque jour vers S3 si configuré. Pour restaurer : arrêter le serveur, extraire l'archive dans `DATA_DIR`, relancer. Ne publiez jamais `signing-key.pem` ni `salt`.
+
+## API de mise à jour pour vos apps
+
+`GET /api/apps/<id>/latest?platform=android` renvoie la dernière version, son adresse, son SHA-256, sa signature et l'empreinte du certificat. Accessible depuis n'importe quelle origine.
