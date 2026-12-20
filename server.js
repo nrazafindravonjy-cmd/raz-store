@@ -4,12 +4,16 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const zlib = require('node:zlib');
 const { pipeline } = require('node:stream/promises');
-const { Transform } = require('node:stream');
+const { Transform, Readable } = require('node:stream');
 const { DatabaseSync } = require('node:sqlite');
 const zip = require('./lib/zip');
 const totp = require('./lib/totp');
 const backup = require('./lib/backup');
+const push = require('./lib/push');
+const mail = require('./lib/mail');
+const axml = require('./lib/axml');
 
 // ---------- Configuration ----------
 const env = process.env;
@@ -18,13 +22,18 @@ const DATA = path.resolve(env.DATA_DIR || path.join(__dirname, 'data'));
 const PUBLIC = path.join(__dirname, 'public');
 const VT_KEY = env.VIRUSTOTAL_API_KEY || '';
 const PUBLIC_URL = (env.PUBLIC_URL || '').replace(/\/$/, '');
-const WEBAPP_HOST = (env.WEBAPP_HOST || '').toLowerCase();          // ex. play.mondomaine.com : apps web sur une origine séparée
+const WEBAPP_HOST = (env.WEBAPP_HOST || '').toLowerCase();
 const S3 = env.BACKUP_S3_ENDPOINT ? { endpoint: env.BACKUP_S3_ENDPOINT, bucket: env.BACKUP_S3_BUCKET, region: env.BACKUP_S3_REGION || 'auto',
   accessKey: env.BACKUP_S3_ACCESS_KEY, secretKey: env.BACKUP_S3_SECRET_KEY } : null;
-const MAX_APP = 300 * 1024 * 1024, MAX_ICON = 1024 * 1024, MAX_SHOT = 3 * 1024 * 1024, MAX_SHOTS = 8;
+const SMTP_URL = env.SMTP_URL || '', MAIL_FROM = env.MAIL_FROM || '', ADMIN_EMAIL = env.ADMIN_EMAIL || '';
+const TG = env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID ? { token: env.TELEGRAM_BOT_TOKEN, chat: env.TELEGRAM_CHAT_ID } : null;
+const GH_SECRET = env.GITHUB_WEBHOOK_SECRET || '', GH_TOKEN = env.GITHUB_TOKEN || '';
+const MAX_APP = 300 * 1024 * 1024, MAX_VIDEO = 100 * 1024 * 1024, MAX_ICON = 1024 * 1024, MAX_SHOT = 3 * 1024 * 1024, MAX_SHOTS = 8;
 const SECURE_COOKIE = env.NODE_ENV === 'production';
+const RESERVED = new Set(['api', 'app', 'admin', 'play', 'download', 'icon', 'shot', 'video', 'dev', 'bientot', 'transparence', 'hors-ligne', 'bundle',
+  'confirm', 'unsub', 'hooks', 'sitemap.xml', 'robots.txt', 'sw.js', 'fonts', 'feed']);
 if (!env.ADMIN_PASSWORD || env.ADMIN_PASSWORD.length < 12) { console.error('ADMIN_PASSWORD manquant ou trop court (12 caractères minimum).'); process.exit(1); }
-for (const d of ['files', 'icons', 'shots', 'web', 'tmp', 'backups']) fs.mkdirSync(path.join(DATA, d), { recursive: true });
+for (const d of ['files', 'icons', 'shots', 'videos', 'web', 'tmp', 'backups']) fs.mkdirSync(path.join(DATA, d), { recursive: true });
 
 // ---------- Base de données ----------
 const db = new DatabaseSync(path.join(DATA, 'store.db'));
@@ -39,10 +48,24 @@ CREATE TABLE IF NOT EXISTS reviews(app_id TEXT REFERENCES apps(id) ON DELETE CAS
   comment TEXT, approved INTEGER DEFAULT 0, created_at TEXT, PRIMARY KEY(app_id, voter));
 CREATE TABLE IF NOT EXISTS reports(id INTEGER PRIMARY KEY, app_id TEXT REFERENCES apps(id) ON DELETE CASCADE, reason TEXT, message TEXT, handled INTEGER DEFAULT 0, created_at TEXT);
 CREATE TABLE IF NOT EXISTS daily(app_id TEXT REFERENCES apps(id) ON DELETE CASCADE, day TEXT, n INTEGER DEFAULT 0, PRIMARY KEY(app_id, day));
+CREATE TABLE IF NOT EXISTS dims(app_id TEXT REFERENCES apps(id) ON DELETE CASCADE, day TEXT, kind TEXT, key TEXT, n INTEGER DEFAULT 0, PRIMARY KEY(app_id, day, kind, key));
 CREATE TABLE IF NOT EXISTS sessions(sid TEXT PRIMARY KEY, expires INTEGER);
 CREATE TABLE IF NOT EXISTS hits(k TEXT, t INTEGER); CREATE INDEX IF NOT EXISTS hits_k ON hits(k, t);
 CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, t TEXT, action TEXT, detail TEXT, ip TEXT);
-CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT);`);
+CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT);
+CREATE TABLE IF NOT EXISTS upcoming(id TEXT PRIMARY KEY, name TEXT, tagline TEXT, eta TEXT, created_at TEXT);
+CREATE TABLE IF NOT EXISTS interest(upcoming_id TEXT REFERENCES upcoming(id) ON DELETE CASCADE, voter TEXT, PRIMARY KEY(upcoming_id, voter));
+CREATE TABLE IF NOT EXISTS subs(id TEXT PRIMARY KEY, app_id TEXT REFERENCES apps(id) ON DELETE CASCADE, kind TEXT, target TEXT, keys TEXT,
+  confirmed INTEGER DEFAULT 0, lang TEXT, created_at TEXT, UNIQUE(app_id, kind, target));
+CREATE TABLE IF NOT EXISTS ledger(seq INTEGER PRIMARY KEY, t TEXT, event TEXT, data TEXT, prev TEXT, hash TEXT, sig TEXT);`);
+// Migrations des versions précédentes
+const addColumn = (table, col, def) => { if (!db.prepare(`PRAGMA table_info(${table})`).all().some(c => c.name === col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`); };
+addColumn('apps', 'slug', 'TEXT'); addColumn('apps', 'featured', 'INTEGER DEFAULT 0'); addColumn('apps', 'draft', 'INTEGER DEFAULT 0');
+addColumn('apps', 'github_repo', 'TEXT'); addColumn('apps', 'beta_token', 'TEXT'); addColumn('apps', 'video', 'TEXT');
+addColumn('versions', 'channel', "TEXT DEFAULT 'stable'"); addColumn('versions', 'published_at', 'TEXT'); addColumn('versions', 'notified', 'INTEGER DEFAULT 0');
+addColumn('reviews', 'reply', 'TEXT'); addColumn('reviews', 'reply_at', 'TEXT');
+db.exec(`UPDATE versions SET published_at=created_at WHERE published_at IS NULL; UPDATE versions SET notified=1 WHERE notified IS NULL;
+  CREATE UNIQUE INDEX IF NOT EXISTS apps_slug ON apps(slug) WHERE slug IS NOT NULL;`);
 const q = sql => db.prepare(sql);
 const setting = k => q('SELECT v FROM settings WHERE k=?').get(k)?.v;
 const setSetting = (k, v) => v == null ? q('DELETE FROM settings WHERE k=?').run(k) : q('INSERT INTO settings(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v').run(k, String(v));
@@ -52,15 +75,21 @@ const keyFile = path.join(DATA, 'signing-key.pem'), saltFile = path.join(DATA, '
 if (!fs.existsSync(keyFile)) fs.writeFileSync(keyFile, crypto.generateKeyPairSync('ed25519').privateKey.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600 });
 if (!fs.existsSync(saltFile)) fs.writeFileSync(saltFile, crypto.randomBytes(32).toString('hex'), { mode: 0o600 });
 const signKey = crypto.createPrivateKey(fs.readFileSync(keyFile));
-const publicKeyPem = crypto.createPublicKey(signKey).export({ type: 'spki', format: 'pem' });
+const publicKey = crypto.createPublicKey(signKey);
+const publicKeyPem = publicKey.export({ type: 'spki', format: 'pem' });
+const keyFingerprint = crypto.createHash('sha256').update(publicKey.export({ type: 'spki', format: 'der' })).digest('hex');
 const SALT = fs.readFileSync(saltFile, 'utf8');
 const ADMIN_HASH = crypto.scryptSync(env.ADMIN_PASSWORD, SALT, 64);
+if (!setting('vapid')) setSetting('vapid', JSON.stringify(push.generateVapid()));
+const VAPID = JSON.parse(setting('vapid'));
 
 // ---------- Utilitaires ----------
 const PLATFORM = { '.apk': 'Android', '.aab': 'Android', '.exe': 'Windows', '.msi': 'Windows', '.dmg': 'macOS', '.pkg': 'macOS', '.deb': 'Linux', '.appimage': 'Linux', '.zip': 'Autre' };
 const IMAGES = { '.png': b => b.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47])), '.jpg': b => b.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff])),
   '.webp': b => b.subarray(0, 4).toString() === 'RIFF' && b.subarray(8, 12).toString() === 'WEBP' };
 const IMAGE_MIME = { '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp' };
+const VIDEOS = { '.mp4': b => b.subarray(4, 8).toString() === 'ftyp', '.webm': b => b.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3])) };
+const VIDEO_MIME = { '.mp4': 'video/mp4', '.webm': 'video/webm' };
 const bad = (msg, code = 400) => Object.assign(new Error(msg), { code });
 const clean = (v, n) => String(v ?? '').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').trim().slice(0, n);
 const escHtml = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
@@ -72,29 +101,51 @@ const hashSid = sid => crypto.createHash('sha256').update(String(sid)).digest('h
 const ipOf = req => (env.TRUST_PROXY ? String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() : '') || req.socket.remoteAddress || '';
 const protoOf = req => env.TRUST_PROXY && req.headers['x-forwarded-proto'] === 'https' ? 'https' : SECURE_COOKIE ? 'https' : 'http';
 const originOf = req => PUBLIC_URL || `${protoOf(req)}://${req.headers.host}`;
+const ORIGIN = () => PUBLIC_URL || `http://localhost:${PORT}`;
 const voterId = req => crypto.createHmac('sha256', SALT).update(ipOf(req)).digest('hex').slice(0, 32);
-const audit = (req, action, detail = '') => q('INSERT INTO audit(t,action,detail,ip) VALUES(?,?,?,?)').run(now(), action, clean(detail, 300), ipOf(req));
+const audit = (req, action, detail = '') => q('INSERT INTO audit(t,action,detail,ip) VALUES(?,?,?,?)').run(now(), action, clean(detail, 300), req ? ipOf(req) : 'système');
 async function checkImage(blob, max) {
   const buf = Buffer.from(await blob.arrayBuffer()), ext = path.extname(String(blob.name)).toLowerCase().replace('.jpeg', '.jpg');
   if (!IMAGES[ext] || !IMAGES[ext](buf) || buf.length > max) throw bad(`Image refusée : PNG, JPG ou WebP de ${max / 1048576} Mo maximum`);
   return { buf, ext };
 }
+const readHead = (fp, n) => { const fd = fs.openSync(fp, 'r'); try { const b = Buffer.alloc(n); fs.readSync(fd, b, 0, n, 0); return b; } finally { fs.closeSync(fd); } };
 
-// ---------- Limites de débit : en mémoire pour le trafic, en base pour ce qui protège (connexion, avis, signalements) ----------
+// ---------- Limites de débit ----------
 const buckets = new Map();
 function limited(req, name, max, ms, persist = false) {
   const k = name + ':' + ipOf(req), t = Date.now();
   if (persist) {
-    q('DELETE FROM hits WHERE k=? AND t<?').run(k, t - ms);
-    q('INSERT INTO hits(k,t) VALUES(?,?)').run(k, t);
+    q('DELETE FROM hits WHERE k=? AND t<?').run(k, t - ms); q('INSERT INTO hits(k,t) VALUES(?,?)').run(k, t);
     return q('SELECT COUNT(*) n FROM hits WHERE k=?').get(k).n > max;
   }
   const list = (buckets.get(k) || []).filter(x => t - x < ms); list.push(t); buckets.set(k, list); return list.length > max;
 }
 
-// ---------- Sessions (en base : survivent aux redémarrages) ----------
+// ---------- Sessions ----------
 const cookie = req => Object.fromEntries(String(req.headers.cookie || '').split(';').map(c => c.trim().split('=')).filter(p => p[1]));
 const isAdmin = req => { const sid = cookie(req).sid; return !!sid && !!q('SELECT 1 FROM sessions WHERE sid=? AND expires>?').get(hashSid(sid), Date.now()); };
+function newSession() {
+  const sid = crypto.randomBytes(32).toString('base64url'); q('INSERT INTO sessions(sid,expires) VALUES(?,?)').run(hashSid(sid), Date.now() + 4 * 3600e3);
+  return `sid=${sid}; HttpOnly; SameSite=Strict; Path=/; Max-Age=14400${SECURE_COOKIE ? '; Secure' : ''}`;
+}
+
+// ---------- Alertes pour l'admin (Telegram et/ou email) ----------
+async function alertAdmin(text) {
+  const jobs = [];
+  if (TG) jobs.push(fetch(`https://api.telegram.org/bot${TG.token}/sendMessage`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ chat_id: TG.chat, text: 'RAZ Store · ' + text, disable_web_page_preview: true }) }));
+  if (SMTP_URL && ADMIN_EMAIL) jobs.push(mail.sendMail(SMTP_URL, { from: MAIL_FROM, to: ADMIN_EMAIL, subject: 'RAZ Store · alerte', text }));
+  for (const r of await Promise.allSettled(jobs)) if (r.status === 'rejected') console.error('Alerte :', r.reason?.message);
+}
+
+// ---------- Journal public de transparence (chaîné et signé) ----------
+function ledgerAdd(event, data) {
+  const last = q('SELECT hash FROM ledger ORDER BY seq DESC LIMIT 1').get(), prev = last?.hash || '0'.repeat(64), t = now();
+  const body = JSON.stringify({ t, event, data, prev });
+  const hash = crypto.createHash('sha256').update(body).digest('hex');
+  q('INSERT INTO ledger(t,event,data,prev,hash,sig) VALUES(?,?,?,?,?,?)').run(t, event, JSON.stringify(data), prev, hash, crypto.sign(null, Buffer.from(hash), signKey).toString('base64'));
+}
 
 // ---------- VirusTotal ----------
 async function scan(sha256, file) {
@@ -103,12 +154,11 @@ async function scan(sha256, file) {
   try {
     const r = await fetch(`https://www.virustotal.com/api/v3/files/${sha256}`, { headers: h });
     if (r.status === 404) {
-      if (file && fs.existsSync(file)) { // fichier inconnu : on l'envoie (> 32 Mo via une adresse d'envoi dédiée, jusqu'à 650 Mo)
+      if (file && fs.existsSync(file)) {
         const big = fs.statSync(file).size > 32 * 1024 * 1024;
         const url = big ? (await (await fetch('https://www.virustotal.com/api/v3/files/upload_url', { headers: h })).json()).data : 'https://www.virustotal.com/api/v3/files';
         const fd = new FormData(); fd.append('file', await fs.openAsBlob(file), 'upload');
-        const up = await fetch(url, { method: 'POST', headers: h, body: fd });
-        if (!up.ok) return { status: 'error' };
+        if (!(await fetch(url, { method: 'POST', headers: h, body: fd })).ok) return { status: 'error' };
       }
       return { status: 'pending' };
     }
@@ -117,43 +167,115 @@ async function scan(sha256, file) {
     return { status: s.malicious + s.suspicious ? 'flagged' : 'clean', malicious: s.malicious, suspicious: s.suspicious, total: s.harmless + s.undetected + s.malicious + s.suspicious };
   } catch { return { status: 'error' }; }
 }
-const saveScan = (vid, s) => q('UPDATE versions SET scan_status=?, scan_detail=?, scanned_at=? WHERE id=?').run(s.status, JSON.stringify(s), now(), vid);
+function saveScan(vid, s) {
+  const before = q('SELECT scan_status, app_id, version, platform FROM versions WHERE id=?').get(vid);
+  q('UPDATE versions SET scan_status=?, scan_detail=?, scanned_at=? WHERE id=?').run(s.status, JSON.stringify(s), now(), vid);
+  if (s.status === 'flagged' && before?.scan_status !== 'flagged') {
+    const a = getApp(before.app_id);
+    ledgerAdd('blocage antivirus', { app: a?.name, version: before.version, platform: before.platform, malicious: s.malicious });
+    alertAdmin(`⚠️ Menace détectée sur ${a?.name} ${before.platform} ${before.version} (${s.malicious} malveillant). Téléchargement bloqué.`);
+  }
+}
 const versionFile = v => path.join(DATA, 'files', v.id + v.ext);
+
+// ---------- Visibilité : brouillons, bêta, publication programmée ----------
+const getApp = id => isId(id) ? q('SELECT * FROM apps WHERE id=?').get(id) : undefined;
+const getVersion = id => isId(id) ? q('SELECT * FROM versions WHERE id=?').get(id) : undefined;
+const isLive = v => v.published_at <= now();
+function versionsOf(appId, { beta = false, admin = false } = {}) {
+  return q('SELECT * FROM versions WHERE app_id=? ORDER BY created_at DESC').all(appId)
+    .filter(v => admin || (isLive(v) && (v.channel !== 'beta' || beta)));
+}
+const latestBuilds = versions => { const out = []; for (const v of versions) if (!out.some(b => b.platform === v.platform && b.channel === v.channel)) out.push(v); return out; };
+const canSee = (a, req) => a && (!a.draft || isAdmin(req));
+
+// ---------- Mise en forme ----------
+const pubVersion = v => ({ id: v.id, version: v.version, platform: v.platform, channel: v.channel, filename: v.filename, size: v.size, sha256: v.sha256,
+  signature: v.signature, cert: v.cert_sha256, notes: v.notes, scan: { status: v.scan_status, ...JSON.parse(v.scan_detail || '{}') },
+  createdAt: v.published_at || v.created_at, scheduled: !isLive(v) ? v.published_at : undefined });
+const ratingOf = id => q('SELECT ROUND(AVG(stars),1) avg, COUNT(*) n FROM reviews WHERE app_id=?').get(id);
+function pubApp(a, { full = false, beta = false, admin = false } = {}) {
+  const r = ratingOf(a.id), versions = versionsOf(a.id, { beta, admin }).map(pubVersion);
+  const builds = latestBuilds(versions.filter(v => !v.scheduled)).sort((x, y) => (x.channel === 'beta') - (y.channel === 'beta'));
+  const out = { id: a.id, name: a.name, slug: a.slug, tagline: a.tagline, category: a.category, hasIcon: !!a.icon, hasVideo: !!a.video,
+    featured: !!a.featured, draft: !!a.draft, downloads: a.downloads, rating: r.avg, votes: r.n, createdAt: a.created_at, updatedAt: a.updated_at,
+    builds: builds.filter(b => b.channel !== 'beta'), betaBuilds: beta || admin ? builds.filter(b => b.channel === 'beta') : [],
+    shots: q('SELECT id FROM shots WHERE app_id=? ORDER BY pos').all(a.id).map(s => s.id) };
+  if (full) Object.assign(out, { description: a.description, versions });
+  if (admin) Object.assign(out, { betaToken: a.beta_token, githubRepo: a.github_repo });
+  return out;
+}
+const UA_DEVICE = ua => /Android/i.test(ua) ? 'Android' : /iPhone|iPad/i.test(ua) ? 'iOS' : /Windows/i.test(ua) ? 'Windows' : /Macintosh/i.test(ua) ? 'macOS' : /Linux/i.test(ua) ? 'Linux' : 'Autre';
+const countryOf = req => { const m = String(req.headers['accept-language'] || '').match(/^[a-z]{2,3}-([A-Z]{2})/i); return m ? m[1].toUpperCase() : '??'; };
+function countDownload(req, appId) {
+  const d = today();
+  q('UPDATE apps SET downloads=downloads+1 WHERE id=?').run(appId);
+  q('INSERT INTO daily(app_id,day,n) VALUES(?,?,1) ON CONFLICT(app_id,day) DO UPDATE SET n=n+1').run(appId, d);
+  const dim = q('INSERT INTO dims(app_id,day,kind,key,n) VALUES(?,?,?,?,1) ON CONFLICT(app_id,day,kind,key) DO UPDATE SET n=n+1');
+  dim.run(appId, d, 'country', countryOf(req)); dim.run(appId, d, 'device', UA_DEVICE(req.headers['user-agent']));
+}
+
+// ---------- Abonnés : notification d'une nouvelle version ----------
+async function notifySubscribers(v) {
+  const a = getApp(v.app_id); if (!a || a.draft) return;
+  const url = `${ORIGIN()}/app/${a.id}`, title = `${a.name} ${v.version}`, body = (v.notes || '').split('\n')[0].slice(0, 120) || 'Nouvelle version disponible';
+  for (const s of q('SELECT * FROM subs WHERE app_id=? AND confirmed=1').all(a.id)) {
+    try {
+      if (s.kind === 'push') {
+        const st = await push.send({ endpoint: s.target, keys: JSON.parse(s.keys) }, { title, body, url, icon: a.icon ? `/icon/${a.id}` : '/icon-192.png' }, VAPID, MAIL_FROM ? 'mailto:' + MAIL_FROM : ORIGIN());
+        if (st === 404 || st === 410) q('DELETE FROM subs WHERE id=?').run(s.id);
+      } else if (SMTP_URL) {
+        await mail.sendMail(SMTP_URL, { from: MAIL_FROM, to: s.target, subject: `${title} est disponible`,
+          text: `${title} est disponible sur RAZ Store.\n\n${v.notes || ''}\n\n${url}\n\nSe désabonner : ${ORIGIN()}/unsub/${s.id}` });
+      }
+    } catch (e) { console.error('Notification :', e.message); }
+  }
+}
+// Mise en ligne : immédiate, ou à l'heure programmée (vérifié chaque minute)
+async function goLive() {
+  for (const v of q("SELECT * FROM versions WHERE notified=0 AND published_at<=? ORDER BY published_at").all(now())) {
+    q('UPDATE versions SET notified=1 WHERE id=?').run(v.id);
+    const a = getApp(v.app_id);
+    ledgerAdd('publication', { app: a?.name, appId: v.app_id, version: v.version, platform: v.platform, channel: v.channel, sha256: v.sha256, cert: v.cert_sha256 || undefined });
+    q('UPDATE apps SET updated_at=? WHERE id=?').run(now(), v.app_id);
+    if (v.channel === 'stable') await notifySubscribers(v);
+  }
+}
 
 // ---------- Tâches de fond ----------
 async function hourly() {
   q('DELETE FROM sessions WHERE expires<?').run(Date.now());
   q('DELETE FROM hits WHERE t<?').run(Date.now() - 864e5);
+  q('DELETE FROM subs WHERE confirmed=0 AND created_at<?').run(new Date(Date.now() - 3 * 864e5).toISOString());
   for (const f of fs.readdirSync(path.join(DATA, 'tmp'))) { const fp = path.join(DATA, 'tmp', f); if (Date.now() - fs.statSync(fp).mtimeMs > 864e5) fs.rmSync(fp, { force: true }); }
   for (const [k, v] of buckets) if (Date.now() - v[v.length - 1] > 3600e3) buckets.delete(k);
-  if (VT_KEY) { // re-scan : en attente toutes les heures, les autres chaque jour (4 par passage : quota gratuit VirusTotal)
+  if (VT_KEY) {
     const due = q(`SELECT * FROM versions WHERE scan_status IN ('pending','error') OR scanned_at < ? ORDER BY scanned_at LIMIT 4`).all(new Date(Date.now() - 864e5).toISOString());
     for (const v of due) saveScan(v.id, await scan(v.sha256, v.scan_status === 'error' ? versionFile(v) : null));
   }
-  if (setting('last_backup') !== today()) await dailyBackup().catch(e => console.error('Sauvegarde :', e.message));
+  if (setting('last_backup') !== today()) await dailyBackup().catch(e => { console.error('Sauvegarde :', e.message); alertAdmin('Échec de la sauvegarde : ' + e.message); });
 }
 function snapshotDb() { const fp = path.join(DATA, 'tmp', `snapshot-${newId()}.db`); db.exec(`VACUUM INTO '${fp.replace(/'/g, "''")}'`); return fp; }
 const backupFiles = snap => [['store.db', snap], ['signing-key.pem', keyFile], ['salt', saltFile],
-  ...['files', 'icons', 'shots'].flatMap(d => backup.walk(path.join(DATA, d), d))];
+  ...['files', 'icons', 'shots', 'videos'].flatMap(d => backup.walk(path.join(DATA, d), d))];
 async function dailyBackup() {
   const dir = path.join(DATA, 'backups'), snap = snapshotDb();
-  fs.renameSync(snap, path.join(dir, `store-${today()}.db`));                          // copie locale de la base, 7 jours gardés
+  fs.renameSync(snap, path.join(dir, `store-${today()}.db`));
   for (const f of fs.readdirSync(dir).sort().reverse().slice(7)) fs.rmSync(path.join(dir, f), { force: true });
-  if (S3) {                                                                            // copie externe complète
+  if (S3) {
     const snap2 = snapshotDb(), archive = path.join(DATA, 'tmp', `backup-${newId()}.tar.gz`);
-    try {
-      await pipeline(backup.tarGz(backupFiles(snap2)), fs.createWriteStream(archive));
-      await backup.s3Put(S3, `raz-store-${today()}.tar.gz`, archive);
-    } finally { fs.rmSync(snap2, { force: true }); fs.rmSync(archive, { force: true }); }
+    try { await pipeline(backup.tarGz(backupFiles(snap2)), fs.createWriteStream(archive)); await backup.s3Put(S3, `raz-store-${today()}.tar.gz`, archive); }
+    finally { fs.rmSync(snap2, { force: true }); fs.rmSync(archive, { force: true }); }
   }
   setSetting('last_backup', today());
 }
 setInterval(() => hourly().catch(e => console.error(e)), 3600e3).unref();
 setTimeout(() => hourly().catch(e => console.error(e)), 5000).unref();
+setInterval(() => goLive().catch(e => console.error(e)), 60e3).unref();
 
 // ---------- HTTP ----------
 const HEADERS = {
-  'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+  'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self'; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
   'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'strict-origin-when-cross-origin',
   'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), interest-cohort=()', 'Cross-Origin-Opener-Policy': 'same-origin',
   'Strict-Transport-Security': 'max-age=63072000; includeSubDomains',
@@ -161,53 +283,74 @@ const HEADERS = {
 const json = (res, code, body, extra = {}) => { res.writeHead(code, { ...HEADERS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...extra }); res.end(JSON.stringify(body)); };
 const sendFile = (res, fp, type, extra = {}) => { res.writeHead(200, { ...HEADERS, 'Content-Type': type, ...extra }); fs.createReadStream(fp).pipe(res); };
 const notFound = res => { res.writeHead(404, { ...HEADERS, 'Content-Type': 'text/plain; charset=utf-8' }); res.end('Introuvable'); };
+const redirect = (res, to, code = 302) => { res.writeHead(code, { Location: to }); res.end(); };
 async function readBody(req, limit) {
   const chunks = []; let size = 0;
   for await (const c of req) { size += c.length; if (size > limit) throw bad('Envoi trop volumineux', 413); chunks.push(c); }
   return Buffer.concat(chunks);
 }
-async function readJson(req) { try { return JSON.parse((await readBody(req, 8192)).toString() || '{}'); } catch { return {}; } }
-
-// ---------- Mise en forme ----------
-const pubVersion = v => ({ id: v.id, version: v.version, platform: v.platform, filename: v.filename, size: v.size, sha256: v.sha256,
-  signature: v.signature, cert: v.cert_sha256, notes: v.notes, scan: { status: v.scan_status, ...JSON.parse(v.scan_detail || '{}') }, createdAt: v.created_at });
-const latestBuilds = versions => { const out = []; for (const v of versions) if (!out.some(b => b.platform === v.platform)) out.push(v); return out; };
-function pubApp(a, full) {
-  const r = q('SELECT ROUND(AVG(stars),1) avg, COUNT(*) n FROM reviews WHERE app_id=?').get(a.id);
-  const versions = q('SELECT * FROM versions WHERE app_id=? ORDER BY created_at DESC').all(a.id).map(pubVersion);
-  const out = { id: a.id, name: a.name, tagline: a.tagline, category: a.category, hasIcon: !!a.icon, downloads: a.downloads,
-    rating: r.avg, votes: r.n, createdAt: a.created_at, updatedAt: a.updated_at, builds: latestBuilds(versions),
-    shots: q('SELECT id FROM shots WHERE app_id=? ORDER BY pos').all(a.id).map(s => s.id) };
-  if (full) Object.assign(out, { description: a.description, versions });
-  return out;
+async function readJson(req, limit = 8192) { try { return JSON.parse((await readBody(req, limit)).toString() || '{}'); } catch { return {}; } }
+// Envoi en flux vers un fichier temporaire, empreinte calculée au passage
+async function streamToTmp(source, max) {
+  const token = crypto.randomBytes(16).toString('hex'), fp = path.join(DATA, 'tmp', token), hash = crypto.createHash('sha256'); let size = 0;
+  const meter = new Transform({ transform(chunk, _, cb) { size += chunk.length; if (size > max) return cb(bad(`Fichier trop volumineux (${max / 1048576} Mo maximum)`, 413)); hash.update(chunk); cb(null, chunk); } });
+  try { await pipeline(source, meter, fs.createWriteStream(fp, { mode: 0o600 })); }
+  catch (e) { fs.rmSync(fp, { force: true }); throw e.code === 413 ? e : bad('Envoi interrompu'); }
+  if (!size) { fs.rmSync(fp, { force: true }); throw bad('Fichier vide'); }
+  const meta = { size, sha256: hash.digest('hex') }; fs.writeFileSync(fp + '.json', JSON.stringify(meta));
+  return { token, fp, ...meta };
 }
-const getApp = id => isId(id) ? q('SELECT * FROM apps WHERE id=?').get(id) : undefined;
-const getVersion = id => isId(id) ? q('SELECT * FROM versions WHERE id=?').get(id) : undefined;
-const countDownload = appId => {
-  q('UPDATE apps SET downloads=downloads+1 WHERE id=?').run(appId);
-  q('INSERT INTO daily(app_id,day,n) VALUES(?,?,1) ON CONFLICT(app_id,day) DO UPDATE SET n=n+1').run(appId, today());
-};
+const tmpOf = token => { if (!/^[a-f0-9]{32}$/.test(token) || !fs.existsSync(path.join(DATA, 'tmp', token + '.json'))) throw bad('Envoi expiré, renvoyez le fichier'); const fp = path.join(DATA, 'tmp', token); return { fp, ...JSON.parse(fs.readFileSync(fp + '.json', 'utf8')) }; };
+const dropTmp = fp => { fs.rmSync(fp, { force: true }); fs.rmSync(fp + '.json', { force: true }); };
+
+// ---------- Publication d'une version (admin et GitHub) ----------
+async function publishVersion(appId, tmp, filename, { version, notes, webapp, channel = 'stable', publishAt } = {}) {
+  filename = clean(path.basename(filename), 100).replace(/[^\w.\-]/g, '_');
+  const ext = path.extname(filename).toLowerCase();
+  if (!zip.FORMATS[ext]) throw bad('Format refusé. Acceptés : ' + Object.keys(zip.FORMATS).join(' '));
+  if (webapp && ext !== '.zip') throw bad('Une app web se publie sous forme de fichier .zip');
+  if (!zip.FORMATS[ext](tmp.fp)) throw bad('Le contenu du fichier ne correspond pas à son extension');
+  if (webapp) zip.checkWebZip(tmp.fp);
+  const platform = webapp ? 'Web' : PLATFORM[ext], cert = ext === '.apk' ? zip.apkCert(tmp.fp) : null;
+  if (ext === '.apk' && !cert) throw bad('APK non signé : signez-le avant de le publier');
+  const prev = q('SELECT cert_sha256 FROM versions WHERE app_id=? AND platform=? AND cert_sha256 IS NOT NULL ORDER BY created_at DESC').get(appId, platform);
+  if (prev && prev.cert_sha256 !== cert) throw bad('Ce fichier est signé par un autre certificat que les versions précédentes : publication refusée');
+  const id = newId(), stamp = now(), dest = path.join(DATA, 'files', id + ext);
+  const when = publishAt && !isNaN(Date.parse(publishAt)) && Date.parse(publishAt) > Date.now() ? new Date(publishAt).toISOString() : stamp;
+  if (webapp) { const dir = path.join(DATA, 'web', id); try { zip.extractWeb(tmp.fp, dir); } catch (e) { fs.rmSync(dir, { recursive: true, force: true }); throw e; } }
+  fs.renameSync(tmp.fp, dest); fs.rmSync(tmp.fp + '.json', { force: true }); fs.chmodSync(dest, 0o440);
+  q(`INSERT INTO versions(id,app_id,version,platform,filename,ext,size,sha256,signature,cert_sha256,notes,scan_status,created_at,channel,published_at,notified)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)`).run(id, appId, clean(version, 20) || '1.0', platform, filename, ext, tmp.size, tmp.sha256,
+    crypto.sign(null, Buffer.from(tmp.sha256), signKey).toString('base64'), cert, clean(notes, 4000), 'pending', stamp, channel === 'beta' ? 'beta' : 'stable', when);
+  saveScan(id, await scan(tmp.sha256, dest));
+  await goLive();
+  return { id, platform, when };
+}
 
 // ---------- Routes ----------
 const routes = [];
 const on = (method, pattern, fn) => routes.push({ method, re: new RegExp('^' + pattern.replace(/:\w+/g, '([^/]+)') + '$'), fn });
+const qs = req => new URL(req.url, 'http://x').searchParams;
+const betaOk = (a, req) => !!a.beta_token && qs(req).get('beta') === a.beta_token;
 
-on('GET', '/api/apps', (req, res) => json(res, 200, q('SELECT * FROM apps ORDER BY updated_at DESC').all().map(a => pubApp(a))));
+on('GET', '/api/config', (req, res) => json(res, 200, { vapidKey: VAPID.publicKey, email: !!(SMTP_URL && MAIL_FROM) }));
+on('GET', '/api/apps', (req, res) => json(res, 200, q('SELECT * FROM apps WHERE draft=0 ORDER BY updated_at DESC').all().map(a => pubApp(a))));
 on('GET', '/api/apps/:id', (req, res, id) => {
-  const a = getApp(id); if (!a) return json(res, 404, { error: 'App introuvable' });
-  const reviews = q("SELECT stars, comment, created_at createdAt FROM reviews WHERE app_id=? AND approved=1 AND comment<>'' ORDER BY created_at DESC LIMIT 30").all(id);
+  const a = getApp(id); if (!canSee(a, req)) return json(res, 404, { error: 'App introuvable' });
+  const reviews = q("SELECT stars, comment, reply, reply_at replyAt, created_at createdAt FROM reviews WHERE app_id=? AND approved=1 AND comment<>'' ORDER BY created_at DESC LIMIT 30").all(id);
   const mine = q('SELECT stars, comment, approved FROM reviews WHERE app_id=? AND voter=?').get(id, voterId(req));
-  json(res, 200, { ...pubApp(a, true), reviews, mine: mine || null });
+  json(res, 200, { ...pubApp(a, { full: true, beta: betaOk(a, req) || isAdmin(req) }), reviews, mine: mine || null, preview: !!a.draft });
 });
-// Pour que tes apps vérifient elles-mêmes les mises à jour (lisible depuis n'importe quelle origine)
+on('GET', '/api/hashes', (req, res) => json(res, 200, q(`SELECT a.name app, a.id appId, v.version, v.platform, v.sha256, v.filename FROM versions v JOIN apps a ON a.id=v.app_id
+  WHERE a.draft=0 AND v.published_at<=? AND v.scan_status<>'flagged'`).all(now()), { 'Cache-Control': 'no-cache' }));
 on('GET', '/api/apps/:id/latest', (req, res, id) => {
   const cors = { 'Access-Control-Allow-Origin': '*', 'Cross-Origin-Resource-Policy': 'cross-origin', 'Cache-Control': 'public, max-age=300' };
-  const a = getApp(id); if (!a) return json(res, 404, { error: 'App introuvable' }, cors);
-  const platform = new URL(req.url, 'http://x').searchParams.get('platform');
-  const builds = latestBuilds(q('SELECT * FROM versions WHERE app_id=? ORDER BY created_at DESC').all(id))
+  const a = getApp(id); if (!a || a.draft) return json(res, 404, { error: 'App introuvable' }, cors);
+  const platform = qs(req).get('platform'), channel = qs(req).get('channel') === 'beta' && betaOk(a, req) ? 'beta' : 'stable';
+  const builds = latestBuilds(versionsOf(id, { beta: channel === 'beta' }).filter(v => v.channel === channel))
     .filter(v => (!platform || v.platform.toLowerCase() === platform.toLowerCase()) && v.scan_status !== 'flagged')
-    .map(v => ({ version: v.version, platform: v.platform, url: originOf(req) + (v.platform === 'Web' ? `/play/${id}/` : `/download/${v.id}`),
-      size: v.size, sha256: v.sha256, signature: v.signature, certSha256: v.cert_sha256, notes: v.notes, publishedAt: v.created_at }));
+    .map(v => ({ version: v.version, platform: v.platform, channel: v.channel, url: originOf(req) + (v.platform === 'Web' ? `/play/${id}/` : `/download/${v.id}`),
+      size: v.size, sha256: v.sha256, signature: v.signature, certSha256: v.cert_sha256, notes: v.notes, publishedAt: v.published_at }));
   if (platform && !builds.length) return json(res, 404, { error: 'Aucune version pour cette plateforme' }, cors);
   json(res, 200, { id, name: a.name, page: `${originOf(req)}/app/${id}`, publicKey: `${originOf(req)}/api/public-key`, builds }, cors);
 });
@@ -215,7 +358,7 @@ on('OPTIONS', '/api/apps/:id/latest', (req, res) => { res.writeHead(204, { 'Acce
 
 on('POST', '/api/apps/:id/reviews', async (req, res, id) => {
   if (limited(req, 'review', 6, 60e3, true)) return json(res, 429, { error: 'Trop d’avis, réessayez dans une minute' });
-  if (!getApp(id)) return json(res, 404, { error: 'App introuvable' });
+  const a = getApp(id); if (!a || a.draft) return json(res, 404, { error: 'App introuvable' });
   const { stars, comment } = await readJson(req);
   if (!Number.isInteger(stars) || stars < 1 || stars > 5) return json(res, 400, { error: 'Choisissez une note de 1 à 5' });
   const text = clean(comment, 500);
@@ -227,12 +370,58 @@ on('POST', '/api/apps/:id/reviews', async (req, res, id) => {
 const REASONS = ['malware', 'bug', 'content', 'other'];
 on('POST', '/api/apps/:id/report', async (req, res, id) => {
   if (limited(req, 'report', 3, 3600e3, true)) return json(res, 429, { error: 'Trop de signalements, réessayez plus tard' });
-  if (!getApp(id)) return json(res, 404, { error: 'App introuvable' });
+  const a = getApp(id); if (!a || a.draft) return json(res, 404, { error: 'App introuvable' });
   const { reason, message } = await readJson(req);
   if (!REASONS.includes(reason)) return json(res, 400, { error: 'Choisissez un motif' });
   q('INSERT INTO reports(app_id,reason,message,created_at) VALUES(?,?,?,?)').run(id, reason, clean(message, 1000), now());
+  alertAdmin(`🚩 Signalement « ${reason} » sur ${a.name}${message ? ' : ' + clean(message, 200) : ''}`);
   json(res, 200, { ok: true });
 });
+// Abonnement aux nouvelles versions : notification du navigateur ou email (double confirmation)
+on('POST', '/api/apps/:id/subscribe', async (req, res, id) => {
+  if (limited(req, 'sub', 10, 3600e3, true)) return json(res, 429, { error: 'Trop de demandes, réessayez plus tard' });
+  const a = getApp(id); if (!a || a.draft) return json(res, 404, { error: 'App introuvable' });
+  const body = await readJson(req, 4096), lang = clean(body.lang, 5);
+  if (body.push) {
+    const { endpoint, keys } = body.push;
+    if (!/^https:\/\//.test(endpoint || '') || !keys?.p256dh || !keys?.auth) return json(res, 400, { error: 'Abonnement invalide' });
+    q(`INSERT INTO subs(id,app_id,kind,target,keys,confirmed,lang,created_at) VALUES(?,?,?,?,?,1,?,?) ON CONFLICT(app_id,kind,target) DO UPDATE SET keys=excluded.keys`)
+      .run(crypto.randomBytes(16).toString('hex'), id, 'push', clean(endpoint, 1000), JSON.stringify({ p256dh: clean(keys.p256dh, 200), auth: clean(keys.auth, 100) }), lang, now());
+    return json(res, 200, { ok: true });
+  }
+  const email = clean(body.email, 200).toLowerCase();
+  if (!SMTP_URL || !MAIL_FROM) return json(res, 400, { error: 'Les emails ne sont pas activés' });
+  if (!/^[^\s@<>]+@[^\s@<>]+\.[a-z]{2,}$/i.test(email)) return json(res, 400, { error: 'Adresse email invalide' });
+  const sid = crypto.randomBytes(16).toString('hex');
+  const ex = q("SELECT id, confirmed FROM subs WHERE app_id=? AND kind='email' AND target=?").get(id, email);
+  if (ex?.confirmed) return json(res, 200, { ok: true, pending: false });
+  if (!ex) q('INSERT INTO subs(id,app_id,kind,target,confirmed,lang,created_at) VALUES(?,?,?,?,0,?,?)').run(sid, id, 'email', email, lang, now());
+  await mail.sendMail(SMTP_URL, { from: MAIL_FROM, to: email, subject: `Confirmez votre abonnement à ${a.name}`,
+    text: `Pour recevoir un email à chaque nouvelle version de ${a.name}, confirmez ici :\n${originOf(req)}/confirm/${ex?.id || sid}\n\nSi vous n'avez rien demandé, ignorez ce message.` });
+  json(res, 200, { ok: true, pending: true });
+});
+on('POST', '/api/unsubscribe', async (req, res) => { const { endpoint } = await readJson(req, 4096); q("DELETE FROM subs WHERE kind='push' AND target=?").run(clean(endpoint, 1000)); json(res, 200, { ok: true }); });
+const simplePage = (res, title, text) => { res.writeHead(200, { ...HEADERS, 'Content-Type': 'text/html; charset=utf-8' });
+  res.end(`<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escHtml(title)}</title><link rel="stylesheet" href="/style.css"><main class="wrap msg"><a class="brand" href="/"><span class="wordmark">raz</span></a><h1>${escHtml(title)}</h1><p>${escHtml(text)}</p><p><a class="btn primary" href="/">Retour au store</a></p></main></html>`); };
+on('GET', '/confirm/:id', (req, res, id) => { const r = /^[a-f0-9]{32}$/.test(id) && q('UPDATE subs SET confirmed=1 WHERE id=?').run(id); simplePage(res, r?.changes ? 'Abonnement confirmé' : 'Lien invalide', r?.changes ? 'Vous recevrez un email à chaque nouvelle version.' : 'Ce lien a expiré.'); });
+on('GET', '/unsub/:id', (req, res, id) => { if (/^[a-f0-9]{32}$/.test(id)) q('DELETE FROM subs WHERE id=?').run(id); simplePage(res, 'Désabonné', 'Vous ne recevrez plus d’emails pour cette app.'); });
+
+// Feuille de route : apps à venir
+on('GET', '/api/upcoming', (req, res) => {
+  const me = voterId(req);
+  json(res, 200, q('SELECT u.*, (SELECT COUNT(*) FROM interest i WHERE i.upcoming_id=u.id) votes FROM upcoming u ORDER BY votes DESC, created_at').all()
+    .map(u => ({ id: u.id, name: u.name, tagline: u.tagline, eta: u.eta, votes: u.votes, mine: !!q('SELECT 1 FROM interest WHERE upcoming_id=? AND voter=?').get(u.id, me) })));
+});
+on('POST', '/api/upcoming/:id/interest', (req, res, id) => {
+  if (limited(req, 'interest', 30, 3600e3, true)) return json(res, 429, { error: 'Trop de votes' });
+  if (!isId(id) || !q('SELECT 1 FROM upcoming WHERE id=?').get(id)) return json(res, 404, { error: 'Introuvable' });
+  const me = voterId(req), had = q('DELETE FROM interest WHERE upcoming_id=? AND voter=?').run(id, me).changes;
+  if (!had) q('INSERT INTO interest(upcoming_id,voter) VALUES(?,?)').run(id, me);
+  json(res, 200, { mine: !had, votes: q('SELECT COUNT(*) n FROM interest WHERE upcoming_id=?').get(id).n });
+});
+// Page développeur et journal public
+on('GET', '/api/developer', (req, res) => json(res, 200, { ...JSON.parse(setting('developer') || '{}'), keyFingerprint, ledgerHead: q('SELECT seq, hash FROM ledger ORDER BY seq DESC LIMIT 1').get() || null }));
+on('GET', '/api/ledger', (req, res) => json(res, 200, q('SELECT seq, t, event, data, prev, hash, sig FROM ledger ORDER BY seq DESC LIMIT 500').all().map(l => ({ ...l, data: JSON.parse(l.data) }))));
 
 on('GET', '/icon/:id', (req, res, id) => {
   const a = getApp(id); if (!a?.icon) return notFound(res);
@@ -242,38 +431,120 @@ on('GET', '/shot/:id', (req, res, id) => {
   const s = isId(id) && q('SELECT file FROM shots WHERE id=?').get(id); if (!s) return notFound(res);
   sendFile(res, path.join(DATA, 'shots', s.file), IMAGE_MIME[path.extname(s.file)], { 'Cache-Control': 'public, max-age=604800, immutable' });
 });
+// Vidéo de démonstration, avec lecture par plages (avance rapide)
+on('GET', '/video/:id', (req, res, id) => {
+  const a = getApp(id); if (!a?.video) return notFound(res);
+  const fp = path.join(DATA, 'videos', a.video), size = fs.statSync(fp).size, type = VIDEO_MIME[path.extname(a.video)];
+  const m = String(req.headers.range || '').match(/^bytes=(\d*)-(\d*)$/);
+  if (!m) return sendFile(res, fp, type, { 'Content-Length': size, 'Accept-Ranges': 'bytes', 'Cache-Control': 'public, max-age=86400' });
+  let start = m[1] ? +m[1] : size - +m[2], end = m[1] && m[2] ? +m[2] : size - 1;
+  if (!m[1]) end = size - 1;
+  if (start < 0 || start >= size || end >= size || start > end) { res.writeHead(416, { 'Content-Range': `bytes */${size}` }); return res.end(); }
+  res.writeHead(206, { ...HEADERS, 'Content-Type': type, 'Content-Range': `bytes ${start}-${end}/${size}`, 'Content-Length': end - start + 1, 'Accept-Ranges': 'bytes' });
+  fs.createReadStream(fp, { start, end }).pipe(res);
+});
 on('GET', '/download/:vid', (req, res, vid) => {
   const v = getVersion(vid); if (!v) return notFound(res);
+  const a = getApp(v.app_id);
+  if ((a.draft || !isLive(v)) && !isAdmin(req)) return notFound(res);
   if (v.scan_status === 'flagged') return json(res, 451, { error: 'Téléchargement bloqué : un antivirus a signalé ce fichier' });
   if (limited(req, 'dl', 30, 3600e3)) return json(res, 429, { error: 'Trop de téléchargements, réessayez plus tard' });
-  countDownload(v.app_id);
+  countDownload(req, v.app_id);
   sendFile(res, versionFile(v), 'application/octet-stream', { 'Content-Length': v.size, 'Cache-Control': 'no-store',
     'Content-Disposition': `attachment; filename="${v.filename}"`, 'Digest': 'sha-256=' + Buffer.from(v.sha256, 'hex').toString('base64') });
 });
+// Pack hors-ligne : un zip avec les fichiers choisis, un manifeste signé et un mode d'emploi
+on('GET', '/bundle', async (req, res) => {
+  const ids = (qs(req).get('apps') || '').split(',').filter(isId).slice(0, 30);
+  const items = ids.map(getApp).filter(a => a && !a.draft).flatMap(a => latestBuilds(versionsOf(a.id)).filter(v => v.channel === 'stable' && v.platform !== 'Web' && v.scan_status !== 'flagged').map(v => ({ a, v })));
+  if (!items.length) return json(res, 400, { error: 'Choisissez au moins une app' });
+  if (limited(req, 'bundle', 10, 3600e3)) return json(res, 429, { error: 'Trop de packs, réessayez plus tard' });
+  const used = new Set(), name = v => { let n = v.filename, i = 1; while (used.has(n)) n = `${i++}-${v.filename}`; used.add(n); return n; };
+  const entries = items.map(({ a, v }) => ({ a, v, name: `apps/${name(v)}` }));
+  const manifest = Buffer.from(JSON.stringify({ store: originOf(req), created: now(), publicKey: publicKeyPem,
+    files: entries.map(({ a, v, name }) => ({ path: name, app: a.name, version: v.version, platform: v.platform, size: v.size, sha256: v.sha256, signature: v.signature, cert: v.cert_sha256 })) }, null, 2));
+  const readme = Buffer.from(`RAZ Store — pack hors-ligne\n\nCe pack contient ${entries.length} fichier(s). manifest.json liste l'empreinte SHA-256 de chacun ;\nmanifest.sig est la signature Ed25519 de manifest.json par le store.\n\nPour vérifier un fichier reçu (Bluetooth, clé USB…), ouvrez ${originOf(req)}/hors-ligne\n(cette page fonctionne aussi sans internet si vous l'avez déjà ouverte une fois) et déposez-y le fichier.\n`);
+  for (const { v } of entries) countDownload(req, v.app_id);
+  res.writeHead(200, { ...HEADERS, 'Content-Type': 'application/zip', 'Cache-Control': 'no-store', 'Content-Disposition': `attachment; filename="raz-store-pack-${today()}.zip"` });
+  const files = [['LISEZMOI.txt', readme], ['manifest.json', manifest], ['manifest.sig', Buffer.from(crypto.sign(null, manifest, signKey).toString('base64'))],
+    ...entries.map(({ v, name }) => [name, versionFile(v)])];
+  await pipeline(Readable.from(zipStream(files)), res);
+});
+// Zip en flux (méthode « stockée », descripteurs de données) : la mémoire ne dépend pas de la taille des fichiers
+async function* zipStream(files) {
+  const central = []; let off = 0;
+  for (const [name, src] of files) {
+    const n = Buffer.from(name), lh = Buffer.alloc(30);
+    lh.writeUInt32LE(0x04034b50, 0); lh.writeUInt16LE(20, 4); lh.writeUInt16LE(0x0808, 6); lh.writeUInt16LE(n.length, 26);
+    yield lh; yield n;
+    let crc = 0, size = 0;
+    if (Buffer.isBuffer(src)) { crc = zlib.crc32(src); size = src.length; yield src; }
+    else for await (const c of fs.createReadStream(src)) { crc = zlib.crc32(c, crc); size += c.length; yield c; }
+    const dd = Buffer.alloc(16); dd.writeUInt32LE(0x08074b50, 0); dd.writeUInt32LE(crc, 4); dd.writeUInt32LE(size, 8); dd.writeUInt32LE(size, 12); yield dd;
+    const ch = Buffer.alloc(46); ch.writeUInt32LE(0x02014b50, 0); ch.writeUInt16LE(20, 4); ch.writeUInt16LE(20, 6); ch.writeUInt16LE(0x0808, 8);
+    ch.writeUInt32LE(crc, 16); ch.writeUInt32LE(size, 20); ch.writeUInt32LE(size, 24); ch.writeUInt16LE(n.length, 28); ch.writeUInt32LE(off, 42);
+    central.push(ch, n); off += 30 + n.length + size + 16;
+  }
+  const cd = Buffer.concat(central), end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(files.length, 8); end.writeUInt16LE(files.length, 10); end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(off, 16);
+  yield cd; yield end;
+}
 on('GET', '/api/public-key', (req, res) => { res.writeHead(200, { ...HEADERS, 'Content-Type': 'text/plain; charset=utf-8', 'Access-Control-Allow-Origin': '*' }); res.end(publicKeyPem); });
+on('GET', '/feed/:id', (req, res, id) => { // flux Atom des versions d'une app
+  const a = getApp(id); if (!a || a.draft) return notFound(res);
+  const o = originOf(req), vs = versionsOf(id).filter(v => v.channel === 'stable').slice(0, 20);
+  res.writeHead(200, { 'Content-Type': 'application/atom+xml; charset=utf-8', 'Cache-Control': 'public, max-age=600' });
+  res.end(`<?xml version="1.0" encoding="utf-8"?>\n<feed xmlns="http://www.w3.org/2005/Atom"><title>${escHtml(a.name)} — RAZ Store</title><id>${o}/app/${id}</id><link href="${o}/app/${id}"/><updated>${vs[0]?.published_at || a.updated_at}</updated>
+${vs.map(v => `<entry><title>${escHtml(a.name)} ${escHtml(v.version)} (${escHtml(v.platform)})</title><id>${o}/download/${v.id}</id><link href="${o}/app/${id}"/><updated>${v.published_at}</updated><content type="text">${escHtml(v.notes || '')}</content></entry>`).join('\n')}</feed>`);
+});
 
 // --- Apps web ---
-// Sans WEBAPP_HOST : même domaine, bac à sable sans « allow-same-origin » (origine opaque, pas de localStorage).
-// Avec WEBAPP_HOST : domaine séparé, l'app garde son propre stockage mais ne voit jamais les cookies du store.
 const playHeaders = sameOrigin => ({ 'Content-Security-Policy': `sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads allow-pointer-lock allow-orientation-lock${sameOrigin ? ' allow-same-origin' : ''}`,
   'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Strict-Transport-Security': HEADERS['Strict-Transport-Security'],
   'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), usb=(), serial=(), bluetooth=()' });
 function servePlay(req, res, id, rest) {
-  const sep = !!WEBAPP_HOST, v = isId(id) && q("SELECT id, app_id, scan_status FROM versions WHERE app_id=? AND platform='Web' ORDER BY created_at DESC").get(id);
+  const sep = !!WEBAPP_HOST, a = getApp(id);
+  const v = a && !a.draft && q("SELECT id, app_id, scan_status FROM versions WHERE app_id=? AND platform='Web' AND channel='stable' AND published_at<=? ORDER BY created_at DESC").get(id, now());
   if (!v) { res.writeHead(404, playHeaders(sep)); return res.end('Introuvable'); }
   if (v.scan_status === 'flagged') { res.writeHead(451, playHeaders(sep)); return res.end('App bloquée : un antivirus a signalé ce fichier'); }
   const root = path.join(DATA, 'web', v.id); let fp = path.join(root, path.normalize(rest || 'index.html'));
   if (fp.startsWith(root + path.sep) && fs.existsSync(fp) && fs.statSync(fp).isDirectory()) fp = path.join(fp, 'index.html');
   if (!fp.startsWith(root + path.sep) || !fs.existsSync(fp) || !fs.statSync(fp).isFile()) { res.writeHead(404, playHeaders(sep)); return res.end('Introuvable'); }
-  if (!rest || rest === 'index.html') countDownload(v.app_id); // une ouverture compte comme un téléchargement
+  if (!rest || rest === 'index.html') countDownload(req, v.app_id);
   res.writeHead(200, { ...playHeaders(sep), 'Content-Type': zip.WEB_MIME[path.extname(fp).toLowerCase()] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
   fs.createReadStream(fp).pipe(res);
 }
 
+// --- Publication automatique depuis une release GitHub ---
+on('POST', '/hooks/github', async (req, res) => {
+  if (!GH_SECRET) return json(res, 404, { error: 'Introuvable' });
+  const raw = await readBody(req, 5 * 1024 * 1024);
+  const sig = String(req.headers['x-hub-signature-256'] || ''), expected = 'sha256=' + crypto.createHmac('sha256', GH_SECRET).update(raw).digest('hex');
+  if (sig.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return json(res, 401, { error: 'Signature invalide' });
+  if (req.headers['x-github-event'] === 'ping') return json(res, 200, { ok: true });
+  const ev = JSON.parse(raw.toString());
+  if (req.headers['x-github-event'] !== 'release' || ev.action !== 'published') return json(res, 200, { ignored: true });
+  const repo = String(ev.repository?.full_name || '').toLowerCase(), a = q('SELECT * FROM apps WHERE lower(github_repo)=?').get(repo);
+  if (!a) return json(res, 200, { ignored: 'aucune app liée à ' + repo });
+  json(res, 202, { accepted: true }); // le traitement continue en arrière-plan
+  const done = [];
+  for (const asset of ev.release.assets || []) {
+    const ext = path.extname(asset.name).toLowerCase(); if (!zip.FORMATS[ext] || asset.size > MAX_APP) continue;
+    try {
+      const r = await fetch(GH_TOKEN ? asset.url : asset.browser_download_url, { headers: GH_TOKEN ? { Authorization: `Bearer ${GH_TOKEN}`, Accept: 'application/octet-stream' } : {} });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const tmp = await streamToTmp(Readable.fromWeb(r.body), MAX_APP);
+      await publishVersion(a.id, tmp, asset.name, { version: String(ev.release.tag_name || '').replace(/^v/i, ''), notes: ev.release.body || '', channel: ev.release.prerelease ? 'beta' : 'stable', webapp: ext === '.zip' && /web/i.test(asset.name) });
+      done.push(asset.name);
+    } catch (e) { alertAdmin(`Échec de publication GitHub de ${asset.name} pour ${a.name} : ${e.message}`); }
+  }
+  audit(null, 'release GitHub', `${a.name} ${ev.release.tag_name} · ${done.join(', ') || 'aucun fichier'}`);
+});
+
 // --- Connexion admin ---
 on('GET', '/api/me', (req, res) => json(res, 200, { admin: isAdmin(req), twofa: !!setting('totp') }));
 on('POST', '/api/login', async (req, res) => {
-  if (limited(req, 'login', 5, 15 * 60e3, true)) { audit(req, 'connexion bloquée', 'trop de tentatives'); return json(res, 429, { error: 'Trop de tentatives. Réessayez dans 15 minutes.' }); }
+  if (limited(req, 'login', 5, 15 * 60e3, true)) { audit(req, 'connexion bloquée', 'trop de tentatives'); alertAdmin(`🔒 Connexions admin bloquées (trop d'essais) depuis ${ipOf(req)}`); return json(res, 429, { error: 'Trop de tentatives. Réessayez dans 15 minutes.' }); }
   const { password, code } = await readJson(req);
   const ok = typeof password === 'string' && crypto.timingSafeEqual(crypto.scryptSync(password, SALT, 64), ADMIN_HASH);
   if (!ok) { audit(req, 'échec de connexion', 'mot de passe incorrect'); return json(res, 401, { error: 'Mot de passe incorrect' }); }
@@ -284,10 +555,8 @@ on('POST', '/api/login', async (req, res) => {
     if (!c) { audit(req, 'échec de connexion', 'code 2FA incorrect'); return json(res, 401, { error: 'Code incorrect ou expiré', need2fa: true }); }
     setSetting('totp_last', c);
   }
-  const sid = crypto.randomBytes(32).toString('base64url');
-  q('INSERT INTO sessions(sid,expires) VALUES(?,?)').run(hashSid(sid), Date.now() + 4 * 3600e3);
-  audit(req, 'connexion');
-  json(res, 200, { ok: true }, { 'Set-Cookie': `sid=${sid}; HttpOnly; SameSite=Strict; Path=/; Max-Age=14400${SECURE_COOKIE ? '; Secure' : ''}` });
+  audit(req, 'connexion'); alertAdmin(`🔑 Connexion à l'admin depuis ${ipOf(req)}`);
+  json(res, 200, { ok: true }, { 'Set-Cookie': newSession() });
 });
 on('POST', '/api/logout', (req, res) => { q('DELETE FROM sessions WHERE sid=?').run(hashSid(cookie(req).sid || '')); json(res, 200, { ok: true }, { 'Set-Cookie': 'sid=; Path=/; Max-Age=0' }); });
 on('POST', '/api/admin/2fa/setup', (req, res) => {
@@ -299,10 +568,8 @@ on('POST', '/api/admin/2fa/enable', async (req, res) => {
   const pending = setting('totp_pending'), { code } = await readJson(req), c = pending && totp.check(pending, code);
   if (!c) return json(res, 400, { error: 'Code incorrect, réessayez' });
   setSetting('totp', pending); setSetting('totp_last', c); setSetting('totp_pending', null);
-  q('DELETE FROM sessions').run(); // toutes les autres sessions doivent se reconnecter avec le code
-  const sid = crypto.randomBytes(32).toString('base64url'); q('INSERT INTO sessions(sid,expires) VALUES(?,?)').run(hashSid(sid), Date.now() + 4 * 3600e3);
-  audit(req, '2FA activée');
-  json(res, 200, { ok: true }, { 'Set-Cookie': `sid=${sid}; HttpOnly; SameSite=Strict; Path=/; Max-Age=14400${SECURE_COOKIE ? '; Secure' : ''}` });
+  q('DELETE FROM sessions').run(); audit(req, '2FA activée');
+  json(res, 200, { ok: true }, { 'Set-Cookie': newSession() });
 });
 on('POST', '/api/admin/2fa/disable', async (req, res) => {
   const secret = setting('totp'), { code } = await readJson(req), c = secret && totp.check(secret, code, +(setting('totp_last') || 0));
@@ -310,93 +577,106 @@ on('POST', '/api/admin/2fa/disable', async (req, res) => {
   setSetting('totp', null); setSetting('totp_last', null); audit(req, '2FA désactivée'); json(res, 200, { ok: true });
 });
 
-// --- Envoi d'un fichier d'app : écrit sur le disque au fil de l'eau, empreinte calculée en même temps ---
+// --- Envoi d'un fichier : en flux, avec détection des infos d'un APK pour pré-remplir le formulaire ---
 on('POST', '/api/admin/uploads', async (req, res) => {
-  const declared = +req.headers['content-length'];
-  if (declared > MAX_APP) return json(res, 413, { error: 'Fichier trop volumineux (300 Mo maximum)' });
-  const token = crypto.randomBytes(16).toString('hex'), fp = path.join(DATA, 'tmp', token);
-  const hash = crypto.createHash('sha256'); let size = 0;
-  const meter = new Transform({ transform(chunk, _, cb) { size += chunk.length; if (size > MAX_APP) return cb(bad('Fichier trop volumineux (300 Mo maximum)', 413)); hash.update(chunk); cb(null, chunk); } });
-  try { await pipeline(req, meter, fs.createWriteStream(fp, { mode: 0o600 })); }
-  catch (e) { fs.rmSync(fp, { force: true }); throw e.code === 413 ? e : bad('Envoi interrompu'); }
-  if (!size) { fs.rmSync(fp, { force: true }); return json(res, 400, { error: 'Fichier vide' }); }
-  fs.writeFileSync(fp + '.json', JSON.stringify({ size, sha256: hash.digest('hex') }));
-  json(res, 201, { token, size });
+  const video = qs(req).get('kind') === 'video', max = video ? MAX_VIDEO : MAX_APP;
+  if (+req.headers['content-length'] > max) return json(res, 413, { error: `Fichier trop volumineux (${max / 1048576} Mo maximum)` });
+  const t = await streamToTmp(req, max), name = clean(qs(req).get('name'), 100), detected = {};
+  if (!video && /\.apk$/i.test(name) && zip.FORMATS['.apk'](t.fp)) {
+    try {
+      const info = zip.apkInfo(t.fp);
+      const m = axml.parseManifest(info.manifest || Buffer.alloc(0));
+      if (m.versionName) detected.version = String(m.versionName);
+      if (m.package) detected.package = m.package;
+      if (info.icon) detected.icon = `data:image/${info.icon.ext === '.webp' ? 'webp' : 'png'};base64,${info.icon.data.toString('base64')}`;
+    } catch { /* détection au mieux */ }
+    detected.name = name.replace(/\.apk$/i, '').replace(/[-_]+/g, ' ').replace(/\b(v?\d+(\.\d+)*|release|debug|signed|universal)\b/gi, '').trim();
+  }
+  json(res, 201, { token: t.token, size: t.size, detected });
 });
 
 // --- Publication ---
+const slugOk = s => /^[a-z0-9](?:[a-z0-9-]{0,28}[a-z0-9])?$/.test(s) && !RESERVED.has(s);
 on('POST', '/api/admin/apps', async (req, res) => {
   const ctype = String(req.headers['content-type'] || '');
   if (!ctype.startsWith('multipart/form-data')) return json(res, 400, { error: 'Formulaire invalide' });
   const form = await new Response(await readBody(req, MAX_ICON + MAX_SHOTS * MAX_SHOT + 65536), { headers: { 'content-type': ctype } }).formData();
-  const icon = form.get('icon'), shots = form.getAll('shots').filter(s => s instanceof Blob && s.size);
-  const token = String(form.get('upload') || ''), filename = clean(path.basename(String(form.get('filename') || '')), 100).replace(/[^\w.\-]/g, '_');
-  const existing = form.get('id') ? getApp(String(form.get('id'))) : null;
-  if (form.get('id') && !existing) return json(res, 404, { error: 'App introuvable' });
+  const f = k => form.get(k), icon = f('icon'), shots = form.getAll('shots').filter(s => s instanceof Blob && s.size);
+  const existing = f('id') ? getApp(String(f('id'))) : null;
+  if (f('id') && !existing) return json(res, 404, { error: 'App introuvable' });
+  const token = String(f('upload') || '');
   if (!existing && !token) return json(res, 400, { error: 'Ajoutez le fichier de l’app' });
-  const name = clean(form.get('name'), 50) || existing?.name;
+  const name = clean(f('name'), 50) || existing?.name;
   if (!name) return json(res, 400, { error: 'Donnez un nom à l’app' });
-  const id = existing?.id || newId(), stamp = now();
+  const slug = clean(f('slug'), 30).toLowerCase() || null;
+  if (slug && !slugOk(slug)) return json(res, 400, { error: 'Lien court : lettres minuscules, chiffres et tirets, 30 caractères maximum (mots réservés interdits)' });
+  const id = existing?.id || newId();
+  if (slug && q('SELECT 1 FROM apps WHERE slug=? AND id<>?').get(slug, id)) return json(res, 400, { error: 'Ce lien court est déjà pris' });
+  const repo = clean(f('github_repo'), 100);
+  if (repo && !/^[\w.-]+\/[\w.-]+$/.test(repo)) return json(res, 400, { error: 'Dépôt GitHub : format propriétaire/nom' });
 
-  // 1. Tout valider avant d'écrire quoi que ce soit
-  let version;
-  if (token) {
-    if (!/^[a-f0-9]{32}$/.test(token) || !fs.existsSync(path.join(DATA, 'tmp', token + '.json'))) return json(res, 400, { error: 'Envoi expiré, renvoyez le fichier' });
-    const tmp = path.join(DATA, 'tmp', token), meta = JSON.parse(fs.readFileSync(tmp + '.json', 'utf8')), ext = path.extname(filename).toLowerCase();
-    const isWeb = form.get('webapp') === '1';
-    if (!zip.FORMATS[ext]) return json(res, 400, { error: 'Format refusé. Acceptés : ' + Object.keys(zip.FORMATS).join(' ') });
-    if (isWeb && ext !== '.zip') return json(res, 400, { error: 'Une app web se publie sous forme de fichier .zip' });
-    if (!zip.FORMATS[ext](tmp)) return json(res, 400, { error: 'Le contenu du fichier ne correspond pas à son extension' });
-    if (isWeb) zip.checkWebZip(tmp);
-    const platform = isWeb ? 'Web' : PLATFORM[ext], cert = ext === '.apk' ? zip.apkCert(tmp) : null;
-    if (ext === '.apk' && !cert) return json(res, 400, { error: 'APK non signé : signez-le avant de le publier' });
-    const prev = existing && q('SELECT cert_sha256 FROM versions WHERE app_id=? AND platform=? AND cert_sha256 IS NOT NULL ORDER BY created_at DESC').get(id, platform);
-    if (prev && prev.cert_sha256 !== cert) return json(res, 400, { error: 'Ce fichier est signé par un autre certificat que les versions précédentes : publication refusée' });
-    version = { id: newId(), tmp, filename, ext, platform, cert, ...meta, signature: crypto.sign(null, Buffer.from(meta.sha256), signKey).toString('base64') };
-  }
-  const iconImg = icon instanceof Blob && icon.size ? await checkImage(icon, MAX_ICON) : null;
+  // 1. Valider les pièces jointes
+  const tmp = token ? tmpOf(token) : null;
+  const iconImg = icon instanceof Blob && icon.size ? await checkImage(icon, MAX_ICON)
+    : f('iconData') && /^data:image\/(png|webp);base64,/.test(f('iconData')) ? await checkImage(new File([Buffer.from(String(f('iconData')).split(',')[1], 'base64')], 'i.' + String(f('iconData')).match(/image\/(\w+)/)[1]), MAX_ICON) : null;
   const count = existing ? q('SELECT COUNT(*) n FROM shots WHERE app_id=?').get(id).n : 0;
   if (count + shots.length > MAX_SHOTS) return json(res, 400, { error: `${MAX_SHOTS} captures maximum par app` });
   const shotImgs = await Promise.all(shots.map(s => checkImage(s, MAX_SHOT)));
-
-  // 2. Écrire
-  if (version?.platform === 'Web') {
-    const dir = path.join(DATA, 'web', version.id);
-    try { zip.extractWeb(version.tmp, dir); } catch (e) { fs.rmSync(dir, { recursive: true, force: true }); throw e; }
+  let video = null;
+  if (f('videoUpload')) {
+    const vt = tmpOf(String(f('videoUpload'))), ext = path.extname(String(f('videoName') || '')).toLowerCase();
+    if (!VIDEOS[ext] || !VIDEOS[ext](readHead(vt.fp, 16))) { dropTmp(vt.fp); return json(res, 400, { error: 'Vidéo : MP4 ou WebM uniquement' }); }
+    video = { vt, ext };
   }
-  const fields = [name, clean(form.get('tagline'), 90), clean(form.get('description'), 3000), clean(form.get('category'), 30) || 'Outil'];
-  if (existing) q('UPDATE apps SET name=?, tagline=?, description=?, category=?, updated_at=? WHERE id=?').run(...fields, stamp, id);
-  else q('INSERT INTO apps(id,name,tagline,description,category,created_at,updated_at) VALUES(?,?,?,?,?,?,?)').run(id, ...fields, stamp, stamp);
+  // 2. Écrire
+  const draft = f('draft') === '1' ? 1 : 0, featured = f('featured') === '1' ? 1 : 0, stamp = now();
+  const fields = [name, clean(f('tagline'), 90), clean(f('description'), 4000), clean(f('category'), 30) || 'Outil', slug, repo || null, draft, featured];
+  if (featured) q('UPDATE apps SET featured=0').run();
+  if (existing) q('UPDATE apps SET name=?, tagline=?, description=?, category=?, slug=?, github_repo=?, draft=?, featured=?, updated_at=? WHERE id=?').run(...fields, stamp, id);
+  else q('INSERT INTO apps(id,name,tagline,description,category,slug,github_repo,draft,featured,beta_token,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
+    .run(id, ...fields, crypto.randomBytes(12).toString('base64url'), stamp, stamp);
   if (iconImg) {
     if (existing?.icon) fs.rmSync(path.join(DATA, 'icons', existing.icon), { force: true });
-    fs.writeFileSync(path.join(DATA, 'icons', id + iconImg.ext), iconImg.buf);
-    q('UPDATE apps SET icon=? WHERE id=?').run(id + iconImg.ext, id);
+    fs.writeFileSync(path.join(DATA, 'icons', id + iconImg.ext), iconImg.buf); q('UPDATE apps SET icon=? WHERE id=?').run(id + iconImg.ext, id);
   }
   shotImgs.forEach((img, i) => { const sid = newId(); fs.writeFileSync(path.join(DATA, 'shots', sid + img.ext), img.buf);
     q('INSERT INTO shots(id,app_id,file,pos) VALUES(?,?,?,?)').run(sid, id, sid + img.ext, count + i); });
-  if (version) {
-    const dest = versionFile(version);
-    fs.renameSync(version.tmp, dest); fs.rmSync(version.tmp + '.json', { force: true }); fs.chmodSync(dest, 0o440);
-    q(`INSERT INTO versions(id,app_id,version,platform,filename,ext,size,sha256,signature,cert_sha256,notes,scan_status,created_at)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(version.id, id, clean(form.get('version'), 20) || '1.0', version.platform, version.filename, version.ext,
-      version.size, version.sha256, version.signature, version.cert, clean(form.get('notes'), 2000), 'pending', stamp);
-    saveScan(version.id, await scan(version.sha256, dest));
+  if (video) {
+    if (existing?.video) fs.rmSync(path.join(DATA, 'videos', existing.video), { force: true });
+    fs.renameSync(video.vt.fp, path.join(DATA, 'videos', id + video.ext)); fs.rmSync(video.vt.fp + '.json', { force: true });
+    q('UPDATE apps SET video=? WHERE id=?').run(id + video.ext, id);
   }
-  audit(req, existing ? 'app modifiée' : 'app publiée', `${name}${version ? ` · ${version.platform} ${clean(form.get('version'), 20) || '1.0'}` : ''}`);
-  json(res, existing ? 200 : 201, pubApp(getApp(id), true));
+  let pub = null;
+  if (tmp) {
+    try { pub = await publishVersion(id, tmp, String(f('filename') || ''), { version: f('version'), notes: f('notes'), webapp: f('webapp') === '1', channel: f('channel'), publishAt: f('publishAt') }); }
+    catch (e) { if (!existing) { q('DELETE FROM apps WHERE id=?').run(id); if (iconImg) fs.rmSync(path.join(DATA, 'icons', id + iconImg.ext), { force: true }); } throw e; }
+  }
+  audit(req, existing ? 'app modifiée' : 'app publiée', `${name}${pub ? ` · ${pub.platform} ${clean(f('version'), 20) || '1.0'}${pub.when > stamp ? ' (programmée ' + pub.when + ')' : ''}` : ''}${draft ? ' · brouillon' : ''}`);
+  if (existing && existing.draft && !draft) ledgerAdd('app rendue publique', { app: name, appId: id });
+  json(res, existing ? 200 : 201, pubApp(getApp(id), { full: true, admin: true }));
 });
-on('GET', '/api/admin/apps/:id', (req, res, id) => { const a = getApp(id); a ? json(res, 200, pubApp(a, true)) : json(res, 404, { error: 'App introuvable' }); });
+on('GET', '/api/admin/apps', (req, res) => json(res, 200, q('SELECT * FROM apps ORDER BY updated_at DESC').all().map(a => pubApp(a, { admin: true }))));
+on('GET', '/api/admin/apps/:id', (req, res, id) => { const a = getApp(id); a ? json(res, 200, pubApp(a, { full: true, admin: true })) : json(res, 404, { error: 'App introuvable' }); });
+on('POST', '/api/admin/apps/:id/beta-link', (req, res, id) => { if (!getApp(id)) return json(res, 404, { error: 'App introuvable' });
+  const t = crypto.randomBytes(12).toString('base64url'); q('UPDATE apps SET beta_token=? WHERE id=?').run(t, id); audit(req, 'lien bêta renouvelé', getApp(id).name); json(res, 200, { betaToken: t }); });
 on('DELETE', '/api/admin/apps/:id', (req, res, id) => {
   const a = getApp(id); if (!a) return json(res, 404, { error: 'App introuvable' });
   for (const v of q('SELECT id, ext FROM versions WHERE app_id=?').all(id)) { fs.rmSync(versionFile(v), { force: true }); fs.rmSync(path.join(DATA, 'web', v.id), { recursive: true, force: true }); }
   for (const s of q('SELECT file FROM shots WHERE app_id=?').all(id)) fs.rmSync(path.join(DATA, 'shots', s.file), { force: true });
   if (a.icon) fs.rmSync(path.join(DATA, 'icons', a.icon), { force: true });
-  q('DELETE FROM apps WHERE id=?').run(id); audit(req, 'app supprimée', a.name); json(res, 200, { ok: true });
+  if (a.video) fs.rmSync(path.join(DATA, 'videos', a.video), { force: true });
+  q('DELETE FROM apps WHERE id=?').run(id); audit(req, 'app supprimée', a.name);
+  if (!a.draft) ledgerAdd('suppression', { app: a.name, appId: id });
+  json(res, 200, { ok: true });
 });
+on('DELETE', '/api/admin/apps/:id/video', (req, res, id) => { const a = getApp(id); if (a?.video) { fs.rmSync(path.join(DATA, 'videos', a.video), { force: true }); q('UPDATE apps SET video=NULL WHERE id=?').run(id); } json(res, 200, { ok: true }); });
 on('DELETE', '/api/admin/versions/:vid', (req, res, vid) => {
   const v = getVersion(vid); if (!v) return json(res, 404, { error: 'Version introuvable' });
   fs.rmSync(versionFile(v), { force: true }); fs.rmSync(path.join(DATA, 'web', v.id), { recursive: true, force: true });
-  q('DELETE FROM versions WHERE id=?').run(vid); audit(req, 'version retirée', `${getApp(v.app_id)?.name} · ${v.platform} ${v.version}`); json(res, 200, { ok: true });
+  q('DELETE FROM versions WHERE id=?').run(vid); const a = getApp(v.app_id);
+  audit(req, 'version retirée', `${a?.name} · ${v.platform} ${v.version}`);
+  if (v.notified && !a?.draft) ledgerAdd('retrait', { app: a?.name, appId: v.app_id, version: v.version, platform: v.platform, sha256: v.sha256 });
+  json(res, 200, { ok: true });
 });
 on('POST', '/api/admin/versions/:vid/rescan', async (req, res, vid) => {
   const v = getVersion(vid); if (!v) return json(res, 404, { error: 'Version introuvable' });
@@ -407,69 +687,99 @@ on('DELETE', '/api/admin/shots/:sid', (req, res, sid) => {
   fs.rmSync(path.join(DATA, 'shots', s.file), { force: true }); q('DELETE FROM shots WHERE id=?').run(sid); json(res, 200, { ok: true });
 });
 
-// --- Modération, signalements, statistiques, journal, sauvegarde ---
-on('GET', '/api/admin/reviews', (req, res) => json(res, 200, q(`SELECT r.rowid id, r.stars, r.comment, r.created_at createdAt, a.name app
-  FROM reviews r JOIN apps a ON a.id=r.app_id WHERE r.approved=0 ORDER BY r.created_at`).all()));
+// --- Avis, signalements, feuille de route, profil développeur ---
+on('GET', '/api/admin/reviews', (req, res) => json(res, 200, q(`SELECT r.rowid id, r.stars, r.comment, r.approved, r.reply, r.created_at createdAt, a.name app
+  FROM reviews r JOIN apps a ON a.id=r.app_id WHERE r.comment<>'' ORDER BY r.approved, r.created_at DESC LIMIT 200`).all()));
 on('POST', '/api/admin/reviews/:id/approve', (req, res, id) => { q('UPDATE reviews SET approved=1 WHERE rowid=?').run(+id); json(res, 200, { ok: true }); });
+on('POST', '/api/admin/reviews/:id/reply', async (req, res, id) => { const { text } = await readJson(req); const t = clean(text, 1000);
+  q('UPDATE reviews SET reply=?, reply_at=?, approved=1 WHERE rowid=?').run(t || null, t ? now() : null, +id); json(res, 200, { ok: true }); });
 on('DELETE', '/api/admin/reviews/:id', (req, res, id) => { q('DELETE FROM reviews WHERE rowid=?').run(+id); audit(req, 'avis supprimé'); json(res, 200, { ok: true }); });
 on('GET', '/api/admin/reports', (req, res) => json(res, 200, q(`SELECT r.id, r.reason, r.message, r.handled, r.created_at createdAt, a.name app, a.id appId
   FROM reports r JOIN apps a ON a.id=r.app_id ORDER BY r.handled, r.created_at DESC LIMIT 200`).all()));
 on('POST', '/api/admin/reports/:id/handled', (req, res, id) => { q('UPDATE reports SET handled=1 WHERE id=?').run(+id); audit(req, 'signalement traité', '#' + id); json(res, 200, { ok: true }); });
+on('POST', '/api/admin/upcoming', async (req, res) => {
+  const { id, name, tagline, eta } = await readJson(req); if (!clean(name, 50)) return json(res, 400, { error: 'Donnez un nom' });
+  if (id && isId(id)) q('UPDATE upcoming SET name=?, tagline=?, eta=? WHERE id=?').run(clean(name, 50), clean(tagline, 120), clean(eta, 30), id);
+  else q('INSERT INTO upcoming(id,name,tagline,eta,created_at) VALUES(?,?,?,?,?)').run(newId(), clean(name, 50), clean(tagline, 120), clean(eta, 30), now());
+  json(res, 200, { ok: true });
+});
+on('DELETE', '/api/admin/upcoming/:id', (req, res, id) => { q('DELETE FROM upcoming WHERE id=?').run(id); json(res, 200, { ok: true }); });
+on('POST', '/api/admin/developer', async (req, res) => {
+  const b = await readJson(req, 16384);
+  const links = String(b.links || '').split('\n').map(l => l.split('|').map(x => x.trim())).filter(([l, u]) => l && /^https:\/\/[^\s"<>]+$/.test(u || '')).slice(0, 8).map(([l, u]) => ({ label: clean(l, 40), url: u }));
+  setSetting('developer', JSON.stringify({ name: clean(b.name, 60), role: clean(b.role, 80), location: clean(b.location, 60), bio: clean(b.bio, 2000), links }));
+  audit(req, 'profil développeur modifié'); json(res, 200, { ok: true });
+});
 on('GET', '/api/admin/stats', (req, res) => {
   const since = new Date(Date.now() - 29 * 864e5).toISOString().slice(0, 10);
   const byDay = Object.fromEntries(q('SELECT day, SUM(n) n FROM daily WHERE day>=? GROUP BY day').all(since).map(r => [r.day, r.n]));
   const days = Array.from({ length: 30 }, (_, i) => { const d = new Date(Date.now() - (29 - i) * 864e5).toISOString().slice(0, 10); return { day: d, n: byDay[d] || 0 }; });
-  const apps = q('SELECT a.name, COALESCE(SUM(d.n),0) n FROM apps a LEFT JOIN daily d ON d.app_id=a.id AND d.day>=? GROUP BY a.id ORDER BY n DESC').all(since);
-  json(res, 200, { days, apps, pending: q('SELECT COUNT(*) n FROM reviews WHERE approved=0').get().n, reports: q('SELECT COUNT(*) n FROM reports WHERE handled=0').get().n,
-    lastBackup: setting('last_backup') || null, externalBackup: !!S3 });
+  const dim = kind => q('SELECT key, SUM(n) n FROM dims WHERE kind=? AND day>=? GROUP BY key ORDER BY n DESC LIMIT 10').all(kind, since);
+  json(res, 200, { days, apps: q('SELECT a.name, COALESCE(SUM(d.n),0) n FROM apps a LEFT JOIN daily d ON d.app_id=a.id AND d.day>=? GROUP BY a.id ORDER BY n DESC').all(since),
+    countries: dim('country'), devices: dim('device'),
+    subscribers: q('SELECT COUNT(*) n FROM subs WHERE confirmed=1').get().n,
+    pending: q("SELECT COUNT(*) n FROM reviews WHERE approved=0 AND comment<>''").get().n, reports: q('SELECT COUNT(*) n FROM reports WHERE handled=0').get().n,
+    lastBackup: setting('last_backup') || null, externalBackup: !!S3,
+    integrations: { virustotal: !!VT_KEY, email: !!(SMTP_URL && MAIL_FROM), telegram: !!TG, adminEmail: !!(SMTP_URL && ADMIN_EMAIL), github: !!GH_SECRET, s3: !!S3 },
+    githubHook: GH_SECRET ? `${originOf(req)}/hooks/github` : null });
 });
 on('GET', '/api/admin/audit', (req, res) => json(res, 200, q('SELECT t, action, detail, ip FROM audit ORDER BY id DESC LIMIT 300').all()));
+on('POST', '/api/admin/alert-test', async (req, res) => { await alertAdmin('Test des alertes : tout fonctionne ✅'); json(res, 200, { ok: true }); });
 on('GET', '/api/admin/backup', async (req, res) => {
-  audit(req, 'sauvegarde téléchargée');
-  const snap = snapshotDb();
+  audit(req, 'sauvegarde téléchargée'); const snap = snapshotDb();
   res.writeHead(200, { ...HEADERS, 'Content-Type': 'application/gzip', 'Cache-Control': 'no-store', 'Content-Disposition': `attachment; filename="raz-store-${today()}.tar.gz"` });
   try { await pipeline(backup.tarGz(backupFiles(snap)), res); } finally { fs.rmSync(snap, { force: true }); }
 });
 
 // ---------- Pages (aperçus de partage, référencement) ----------
-const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png',
+  '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2', '.woff': 'font/woff' };
 const ldJson = obj => `<script type="application/ld+json">${JSON.stringify(obj).replace(/</g, '\\u003c')}</script>`;
 function page(req, res, file, meta) {
   const o = originOf(req);
   const html = fs.readFileSync(path.join(PUBLIC, file), 'utf8').replace('<!--META-->', [
-    `<title>${escHtml(meta.title)}</title>`, `<meta name="description" content="${escHtml(meta.description)}">`,
-    `<link rel="canonical" href="${escHtml(o + meta.path)}">`,
+    `<title>${escHtml(meta.title)}</title>`, `<meta name="description" content="${escHtml(meta.description)}">`, `<link rel="canonical" href="${escHtml(o + meta.path)}">`,
     `<meta property="og:type" content="website">`, `<meta property="og:site_name" content="RAZ Store">`,
     `<meta property="og:title" content="${escHtml(meta.title)}">`, `<meta property="og:description" content="${escHtml(meta.description)}">`,
-    `<meta property="og:url" content="${escHtml(o + meta.path)}">`, meta.image ? `<meta property="og:image" content="${escHtml(o + meta.image)}">` : '',
+    `<meta property="og:url" content="${escHtml(o + meta.path)}">`, `<meta property="og:image" content="${escHtml(o + (meta.image || '/icon-512.png'))}">`,
+    meta.noindex ? '<meta name="robots" content="noindex">' : '', meta.feed ? `<link rel="alternate" type="application/atom+xml" href="${meta.feed}">` : '',
     `<meta name="twitter:card" content="summary">`, meta.ld ? ldJson(meta.ld) : ''].join('\n'));
   res.writeHead(meta.status || 200, { ...HEADERS, 'Content-Type': MIME['.html'], 'Cache-Control': 'no-cache' }); res.end(html);
 }
 function appPage(req, res, a, p) {
-  const o = originOf(req), builds = latestBuilds(q('SELECT * FROM versions WHERE app_id=? ORDER BY created_at DESC').all(a.id));
-  const r = q('SELECT ROUND(AVG(stars),1) avg, COUNT(*) n FROM reviews WHERE app_id=?').get(a.id);
+  const o = originOf(req), builds = latestBuilds(versionsOf(a.id)).filter(v => v.channel === 'stable'), r = ratingOf(a.id);
   const ld = { '@context': 'https://schema.org', '@type': builds.some(b => b.platform === 'Web') ? 'WebApplication' : 'SoftwareApplication',
     name: a.name, description: a.tagline || a.description || undefined, applicationCategory: a.category, url: o + p,
     operatingSystem: builds.map(b => b.platform === 'Web' ? 'Navigateur web' : b.platform).join(', ') || undefined,
     softwareVersion: builds[0]?.version, image: a.icon ? `${o}/icon/${a.id}` : undefined, offers: { '@type': 'Offer', price: '0', priceCurrency: 'EUR' },
     aggregateRating: r.n ? { '@type': 'AggregateRating', ratingValue: r.avg, ratingCount: r.n } : undefined };
-  page(req, res, 'index.html', { title: `${a.name} — RAZ Store`, description: a.tagline || `Téléchargez ${a.name}, vérifiée et signée.`, path: p, image: a.icon ? '/icon/' + a.id : '/icon-512.png', ld });
+  page(req, res, 'index.html', { title: `${a.name} — RAZ Store`, description: a.tagline || `Téléchargez ${a.name}, vérifiée et signée.`, path: `/app/${a.id}`,
+    image: a.icon ? '/icon/' + a.id : null, ld, noindex: !!a.draft || qs(req).has('beta'), feed: `/feed/${a.id}` });
 }
+const SPA = { '/dev': ['Le développeur — RAZ Store', 'Qui publie ces applications, et comment vérifier que ce sont bien les miennes.'],
+  '/bientot': ['Bientôt — RAZ Store', 'Les applications en préparation. Dites-moi lesquelles vous attendez.'],
+  '/transparence': ['Journal public — RAZ Store', 'Chaque publication et chaque retrait, horodatés, chaînés et signés.'],
+  '/hors-ligne': ['Pack hors-ligne — RAZ Store', 'Téléchargez plusieurs apps en un fichier et vérifiez un fichier reçu, même sans internet.'] };
 function serveStatic(req, res, p) {
   const m = p.match(/^\/app\/([a-f0-9]{12})$/);
-  if (m) { const a = getApp(m[1]); return a ? appPage(req, res, a, p) : page(req, res, 'index.html', { title: 'App introuvable — RAZ Store', description: '', path: p, status: 404 }); }
-  if (p === '/') return page(req, res, 'index.html', { title: 'RAZ Store', description: 'Mes applications, signées et vérifiées avant d’arriver chez vous.', path: '/', image: '/icon-512.png',
+  if (m) { const a = getApp(m[1]); return canSee(a, req) ? appPage(req, res, a, p) : page(req, res, 'index.html', { title: 'App introuvable — RAZ Store', description: '', path: p, status: 404, noindex: true }); }
+  if (p === '/') return page(req, res, 'index.html', { title: 'RAZ Store', description: 'Mes applications, signées et vérifiées avant d’arriver chez vous.', path: '/',
     ld: { '@context': 'https://schema.org', '@type': 'WebSite', name: 'RAZ Store', url: originOf(req) + '/' } });
-  if (p === '/admin') return page(req, res, 'admin.html', { title: 'Admin — RAZ Store', description: '', path: p });
-  if (p === '/robots.txt') { res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end(`User-agent: *\nDisallow: /admin\nDisallow: /api/\nDisallow: /download/\nDisallow: /play/\nSitemap: ${originOf(req)}/sitemap.xml\n`); }
+  if (SPA[p]) return page(req, res, 'index.html', { title: SPA[p][0], description: SPA[p][1], path: p });
+  if (p === '/admin') return page(req, res, 'admin.html', { title: 'Admin — RAZ Store', description: '', path: p, noindex: true });
+  if (p === '/robots.txt') { res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end(`User-agent: *\nDisallow: /admin\nDisallow: /api/\nDisallow: /download/\nDisallow: /play/\nDisallow: /bundle\nSitemap: ${originOf(req)}/sitemap.xml\n`); }
   if (p === '/sitemap.xml') {
-    const urls = [['/', today()], ...q('SELECT id, updated_at FROM apps ORDER BY updated_at DESC').all().map(a => [`/app/${a.id}`, a.updated_at.slice(0, 10)])];
+    const urls = [['/', today()], ...Object.keys(SPA).map(u => [u, today()]), ...q('SELECT id, updated_at FROM apps WHERE draft=0 ORDER BY updated_at DESC').all().map(a => [`/app/${a.id}`, a.updated_at.slice(0, 10)])];
     res.writeHead(200, { 'Content-Type': 'application/xml; charset=utf-8' });
     return res.end(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map(([u, d]) => `<url><loc>${escHtml(originOf(req) + u)}</loc><lastmod>${d}</lastmod></url>`).join('\n')}\n</urlset>\n`);
   }
+  // Lien court : /meteo → /app/<id>
+  const short = p.match(/^\/([a-z0-9-]{1,30})$/);
+  if (short && !RESERVED.has(short[1])) { const a = q('SELECT id FROM apps WHERE slug=? AND draft=0').get(short[1]); if (a) return redirect(res, `/app/${a.id}`, 301); }
   const fp = path.join(PUBLIC, path.normalize(p.slice(1)));
   if (!fp.startsWith(PUBLIC + path.sep) || /\.html$/.test(fp) || !fs.existsSync(fp) || !fs.statSync(fp).isFile()) return notFound(res);
-  sendFile(res, fp, MIME[path.extname(fp)] || 'application/octet-stream', { 'Cache-Control': 'no-cache', ...(p === '/sw.js' ? { 'Service-Worker-Allowed': '/' } : {}) });
+  const fontCache = /\.woff2?$/.test(fp) ? { 'Cache-Control': 'public, max-age=31536000, immutable' } : { 'Cache-Control': 'no-cache' };
+  sendFile(res, fp, MIME[path.extname(fp)] || 'application/octet-stream', fontCache);
 }
 
 const server = http.createServer(async (req, res) => {
@@ -477,22 +787,21 @@ const server = http.createServer(async (req, res) => {
     if (limited(req, 'all', 600, 60e3)) return json(res, 429, { error: 'Trop de requêtes' });
     const { pathname } = new URL(req.url, 'http://localhost');
     const host = String(req.headers.host || '').toLowerCase().replace(/:\d+$/, '');
-    // Domaine séparé des apps web : il ne sert que /play/
     if (WEBAPP_HOST && host === WEBAPP_HOST) {
       const m = pathname.match(/^\/play\/([^/]+)(?:\/(.*))?$/);
       if (!m || req.method !== 'GET') { res.writeHead(404, playHeaders(true)); return res.end('Introuvable'); }
-      if (m[2] === undefined) { res.writeHead(301, { Location: `/play/${m[1]}/` }); return res.end(); }
+      if (m[2] === undefined) return redirect(res, `/play/${m[1]}/`, 301);
       return servePlay(req, res, m[1], decodeURIComponent(m[2]));
     }
-    if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'OPTIONS') { // anti-CSRF
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && pathname !== '/hooks/github') { // anti-CSRF
       const origin = req.headers.origin;
       if (origin && (origin === 'null' || new URL(origin).host !== req.headers.host)) return json(res, 403, { error: 'Origine refusée' });
     }
     if (pathname.startsWith('/api/admin/') && !isAdmin(req)) return json(res, 401, { error: 'Connexion requise' });
     const play = pathname.match(/^\/play\/([^/]+)(?:\/(.*))?$/);
     if (play && req.method === 'GET') {
-      if (WEBAPP_HOST) { res.writeHead(302, { Location: `${protoOf(req)}://${WEBAPP_HOST}${req.url}` }); return res.end(); }
-      if (play[2] === undefined) { res.writeHead(301, { Location: `/play/${play[1]}/` }); return res.end(); }
+      if (WEBAPP_HOST) return redirect(res, `${protoOf(req)}://${WEBAPP_HOST}${req.url}`);
+      if (play[2] === undefined) return redirect(res, `/play/${play[1]}/`, 301);
       return servePlay(req, res, play[1], decodeURIComponent(play[2]));
     }
     for (const r of routes) {
@@ -507,6 +816,6 @@ const server = http.createServer(async (req, res) => {
     if (code === 500) console.error(e);
   }
 });
-server.requestTimeout = 30 * 60e3; // envois lents de gros fichiers
+server.requestTimeout = 30 * 60e3;
 server.listen(PORT, () => console.log(`RAZ STORE → http://localhost:${PORT}`));
 module.exports = server;

@@ -32,3 +32,10 @@ Une copie de la base est faite chaque jour dans `data/backups/` (7 jours gardés
 ## API de mise à jour pour vos apps
 
 `GET /api/apps/<id>/latest?platform=android` renvoie la dernière version, son adresse, son SHA-256, sa signature et l'empreinte du certificat. Accessible depuis n'importe quelle origine.
+
+## Nouveautés v4
+Brouillons et aperçu, canal bêta par lien secret, publication programmée, liens courts (`/meteo`), page développeur (`/dev`), feuille de route (`/bientot`), journal public chaîné et signé (`/transparence`), pack hors-ligne avec manifeste signé (`/hors-ligne`, `/bundle`), réponses aux avis, notes en markdown simple, vidéo de démo, kit de partage (image avec QR), abonnements (notifications push et email confirmé), statistiques par pays et appareil, flux Atom (`/feed/:id`), publication automatique depuis les releases GitHub, alertes Telegram/email, pré-remplissage à partir d'un APK.
+
+Variables : `SMTP_URL` (ex. `smtps://user:pass@smtp.exemple.com`), `MAIL_FROM`, `ADMIN_EMAIL`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `GITHUB_WEBHOOK_SECRET`, `GITHUB_TOKEN` (dépôts privés). Webhook GitHub : `POST /hooks/github`, événement « Releases » ; une prerelease part en bêta.
+
+Logo : police Gulfs Display (Studio Sun, payante). Placez votre fichier sous licence dans `public/fonts/GulfsDisplay.woff2` ; sans lui, une serif système prend le relais.

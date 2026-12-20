@@ -1,5 +1,7 @@
 'use strict';
 const view = $('#view');
+const BETA = new URLSearchParams(location.search).get('beta');
+let catalog = null;
 
 // En-tête traduit + choix de la langue
 function chrome() {
@@ -8,20 +10,29 @@ function chrome() {
   sel.innerHTML = Object.entries(I18N).map(([k, v]) => `<option value="${k}" ${k === LANG ? 'selected' : ''}>${v._name}</option>`).join('');
   sel.onchange = () => { localStorage.setItem('lang', sel.value); location.reload(); };
 }
+const fresh = a => Date.now() - new Date(a.updatedAt) < 7 * 864e5 && new Date(a.updatedAt) - new Date(a.createdAt) > 3600e3;
+const card = a => `<a class="item" href="/app/${a.id}">${iconHtml(a)}
+  <div><h3>${esc(a.name)}${fresh(a) ? ` <span class="pill">${T.updatedBadge}</span>` : ''}</h3><p>${esc(a.tagline || a.category)}</p></div>
+  <div class="mini">${a.rating ? `<span class="star">★ ${fmtRating(a.rating)}</span>` : ''}<span>${esc(a.builds.map(b => b.platform).join(' · '))}</span><span>${fmtNum(a.downloads)} ↓</span></div></a>`;
+const skeleton = n => `<section class="gallery">${'<div class="item sk"><div class="icon"></div><i></i><i></i></div>'.repeat(n)}</section>`;
 
 async function home() {
   document.title = 'RAZ Store';
-  const apps = await api('/api/apps');
+  if (!catalog) view.innerHTML = `<section class="intro"><h1>${T.heroA}<br><span>${T.heroB}</span></h1></section>${skeleton(8)}`;
+  const apps = catalog = await api('/api/apps');
   const cats = [...new Set(apps.map(a => a.category))];
-  const dl = apps.reduce((n, a) => n + a.downloads, 0);
+  const dl = apps.reduce((n, a) => n + a.downloads, 0), star = apps.find(a => a.featured);
+  const row = (title, list) => `<section class="row-h"><h2>${title}</h2><div class="strip">${list.map(card).join('')}</div></section>`;
   view.innerHTML = `
     <section class="intro">
       <h1>${T.heroA}<br><span>${T.heroB}</span></h1>
       <ul class="facts"><li>${T.factApps(apps.length)}</li><li>${T.factDl(dl)}</li><li>${T.factSigned}</li><li>${T.factScan}</li><li>${T.factTracker}</li></ul>
     </section>
+    ${star ? `<a class="hero" href="/app/${star.id}">${iconHtml(star)}<div><small>${T.featured}</small><h2>${esc(star.name)}</h2><p>${esc(star.tagline || '')}</p><span class="btn primary">${T.see} →</span></div></a>` : ''}
+    ${apps.length >= 4 ? row(T.newest, [...apps].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 6)) + row(T.popular, [...apps].sort((a, b) => b.downloads - a.downloads).slice(0, 6)) : ''}
     <div class="tools">
       <div class="chips" role="group" aria-label="${T.categories}"><button class="chip" aria-pressed="true" data-c="">${T.all}</button>${cats.map(c => `<button class="chip" aria-pressed="false" data-c="${esc(c)}">${esc(c)}</button>`).join('')}</div>
-      <input class="search" type="search" placeholder="${T.search}" aria-label="${T.searchLabel}">
+      <input class="search" type="search" placeholder="${T.search}  /" aria-label="${T.searchLabel}" aria-keyshortcuts="/">
     </div>
     <section class="gallery" id="gallery" aria-live="polite"></section>
     <section id="securite" class="cols sec">
@@ -31,11 +42,7 @@ async function home() {
   let cat = '', q = '';
   const render = () => {
     const list = apps.filter(a => (!cat || a.category === cat) && `${a.name} ${a.tagline} ${a.category}`.toLowerCase().includes(q));
-    $('#gallery').innerHTML = list.map(a => `
-      <a class="item" href="/app/${a.id}">${iconHtml(a)}
-        <div><h3>${esc(a.name)}</h3><p>${esc(a.tagline || a.category)}</p></div>
-        <div class="mini">${a.rating ? `<span class="star">★ ${fmtRating(a.rating)}</span>` : ''}<span>${esc(a.builds.map(b => b.platform).join(' · '))}</span><span>${fmtNum(a.downloads)} ↓</span></div>
-      </a>`).join('') || `<p class="empty">${apps.length ? T.noResult : T.soon}</p>`;
+    $('#gallery').innerHTML = list.map(card).join('') || `<p class="empty">${apps.length ? T.noResult : T.soon}</p>`;
   };
   view.querySelector('.chips').onclick = e => {
     const b = e.target.closest('.chip'); if (!b) return;
@@ -53,35 +60,69 @@ function scanLine(s = {}) {
   return [WAIT, T.scanNone, T.scanNoneD];
 }
 const linkFor = (b, appId) => b.platform === 'Web' ? `href="/play/${appId}/" target="_blank" rel="noopener"` : `href="/download/${b.id}" download`;
-const dlButton = (b, appId) => b.scan.status === 'flagged' ? `<span class="blocked">${T.blocked}</span>`
-  : `<a class="btn primary" ${linkFor(b, appId)}>${b.platform === 'Web' ? T.openWeb + ' <span aria-hidden="true">↗</span>'
+const dlButton = (b, appId, cls = '') => b.scan.status === 'flagged' ? `<span class="blocked">${T.blocked}</span>`
+  : `<a class="btn primary ${cls}" ${linkFor(b, appId)}>${b.platform === 'Web' ? T.openWeb + ' <span aria-hidden="true">↗</span>'
     : (b.platform === 'Autre' ? T.download : T.downloadFor(esc(b.platform))) + ' <span aria-hidden="true">↓</span>'}</a>`;
 
 async function sha256Hex(file) {
   const buf = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
   return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
 }
+// Notes de version : un markdown minimal et sûr (tout est échappé d'abord)
+function md(text) {
+  const inline = s => esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\[([^\]]+)\]\((https:\/\/[^\s)]+)\)/g, '<a href="$2" rel="noopener nofollow" target="_blank">$1</a>');
+  let out = '', list = false;
+  for (const line of String(text || '').split('\n')) {
+    const li = line.match(/^\s*[-*•]\s+(.*)/);
+    if (li) { if (!list) { out += '<ul>'; list = true; } out += `<li>${inline(li[1])}</li>`; continue; }
+    if (list) { out += '</ul>'; list = false; }
+    const h = line.match(/^#{1,3}\s+(.*)/);
+    if (h) out += `<b class="mdh">${inline(h[1])}</b>`; else if (line.trim()) out += `<p>${inline(line)}</p>`;
+  }
+  return out + (list ? '</ul>' : '');
+}
+// Couleur d'accent tirée de l'icône, assombrie jusqu'à un contraste lisible avec le blanc (≥ 4,5:1)
+function accentFrom(img) {
+  try {
+    const c = document.createElement('canvas'); c.width = c.height = 24; const x = c.getContext('2d'); x.drawImage(img, 0, 0, 24, 24);
+    const d = x.getImageData(0, 0, 24, 24).data; let best = null, score = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      const [r, g, b, a] = [d[i], d[i + 1], d[i + 2], d[i + 3]], mx = Math.max(r, g, b), mn = Math.min(r, g, b), s = mx ? (mx - mn) / mx : 0;
+      if (a > 200 && s * mx > score) { score = s * mx; best = [r, g, b]; }
+    }
+    if (!best || score < 60) return null;
+    const lum = ([r, g, b]) => { const f = v => (v /= 255) <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; return .2126 * f(r) + .7152 * f(g) + .0722 * f(b); };
+    while (1.05 / (lum(best) + .05) < 4.5) best = best.map(v => v * .9);
+    return `rgb(${best.map(Math.round).join(',')})`;
+  } catch { return null; }
+}
 
 async function detail(id) {
   let a;
-  try { a = await api('/api/apps/' + id); } catch { view.innerHTML = `<a class="back" href="/">${T.back}</a><p class="empty">${T.notFound}</p>`; return; }
+  view.innerHTML = `<a class="back" href="/">${T.back}</a><section class="head sk"><div class="icon"></div><div><i></i><i></i></div></section>`;
+  try { a = await api('/api/apps/' + id + (BETA ? '?beta=' + encodeURIComponent(BETA) : '')); }
+  catch { view.innerHTML = `<a class="back" href="/">${T.back}</a><p class="empty">${T.notFound}</p>`; return; }
   document.title = a.name + ' — RAZ Store';
   const best = bestBuild(a.builds), others = a.builds.filter(b => b !== best);
   const [scanIcon, scanTitle, scanText] = scanLine(best?.scan);
   const android = a.builds.find(b => b.platform === 'Android' && b.scan.status !== 'flagged');
-  const url = location.origin + '/app/' + a.id;
+  const url = location.origin + (a.slug ? '/' + a.slug : '/app/' + a.id);
+  const pushOk = 'PushManager' in window && 'serviceWorker' in navigator;
   view.innerHTML = `
+    ${a.preview ? `<p class="banner">${T.preview}</p>` : ''}
     <a class="back" href="/">${T.back}</a>
     <section class="head">${iconHtml(a)}
       <div><h1>${esc(a.name)}</h1><p class="tag">${esc(a.tagline || a.category)}</p>
-        <div class="cta">${best ? dlButton(best, a.id) : `<span class="muted">${T.soonAvail}</span>`}
-          <button class="btn ghost" id="share">${T.share}</button><button class="btn ghost" id="report">${T.report}</button></div>
+        <div class="cta" id="cta">${best ? dlButton(best, a.id) : `<span class="muted">${T.soonAvail}</span>`}
+          <button class="btn ghost" id="share">${T.share}</button>${pushOk || CONFIG.email ? `<button class="btn ghost" id="follow">🔔 ${T.follow}</button>` : ''}<button class="btn ghost" id="report">${T.report}</button></div>
         ${others.length ? `<p class="also">${T.alsoIn} ${others.map(b => `<a ${linkFor(b, a.id)}>${b.platform === 'Web' ? T.inBrowser : T.forP(esc(b.platform))}</a>`).join(', ')}</p>` : ''}
         ${best && myPlatform && !['Autre', 'Web', myPlatform].includes(best.platform) && !(android && !isMobile) ? `<p class="also">${T.notFor(esc(myPlatform))}</p>` : ''}</div>
       ${android && !isMobile ? `<aside class="qr"><div class="qr-code">${QR.svg(url)}</div><div><b>${T.phoneTitle}</b><small>${T.phoneText}</small></div></aside>` : ''}
     </section>
+    ${a.betaBuilds.length ? `<section class="beta"><b>${T.betaTitle}</b><p>${T.betaText}</p><div class="cta">${a.betaBuilds.map(b => dlButton(b, a.id) .replace(/<\/a>$/, ` · ${esc(b.version)}</a>`)).join('')}</div></section>` : ''}
     ${android && (myPlatform === 'Android' || !isMobile) ? `<details class="guide"><summary>${T.guideTitle}</summary><ol>${T.guide.map(([t, d]) => `<li><b>${t}</b>${d}</li>`).join('')}</ol></details>` : ''}
-    ${a.shots.length ? `<div class="shots" aria-label="${T.shots}">${a.shots.map((s, i) => `<button class="shot" data-i="${i}" aria-label="${T.shotN(i + 1)}"><img src="/shot/${s}" alt="" loading="lazy"></button>`).join('')}</div>` : ''}
+    ${a.hasVideo || a.shots.length ? `<div class="shots" aria-label="${T.shots}">${a.hasVideo ? `<video class="demo" src="/video/${a.id}" controls preload="metadata" playsinline aria-label="${T.video}"></video>` : ''}${a.shots.map((s, i) => `<button class="shot" data-i="${i}" aria-label="${T.shotN(i + 1)}"><img src="/shot/${s}" alt="" loading="lazy"></button>`).join('')}</div>` : ''}
     <section class="stats">
       <div><b>${a.rating ? fmtRating(a.rating) + ' ★' : '—'}</b><span>${T.reviewsN(a.votes)}</span></div>
       <div><b>${fmtNum(a.downloads)}</b><span>${best?.platform === 'Web' ? T.opens : T.downloads}</span></div>
@@ -92,14 +133,15 @@ async function detail(id) {
       <div>
         <div class="block"><h2>${T.about}</h2><p class="desc">${esc(a.description) || T.noDesc}</p></div>
         ${a.versions.length ? `<div class="block"><h2>${T.whatsNew}</h2>${a.versions.slice(0, 6).map(v => `
-          <div class="ver"><header><b>${T.versionN(esc(v.version))} <small>· ${esc(v.platform)}</small></b><time>${fmtDate(v.createdAt)}</time></header>
-            ${v.notes ? `<p>${esc(v.notes)}</p>` : ''}${v.scan.status !== 'flagged' && v.platform !== 'Web' && !a.builds.some(b => b.id === v.id) ? `<a href="/download/${v.id}" download>${T.dlThis}</a>` : ''}</div>`).join('')}</div>` : ''}
+          <div class="ver"><header><b>${T.versionN(esc(v.version))} <small>· ${esc(v.platform)}${v.channel === 'beta' ? ' · ' + T.betaBadge : ''}</small></b><time>${v.scheduled ? T.scheduled(fmtDate(v.scheduled)) : fmtDate(v.createdAt)}</time></header>
+            ${v.notes ? `<div class="md">${md(v.notes)}</div>` : ''}${v.scan.status !== 'flagged' && v.platform !== 'Web' && !v.scheduled && ![...a.builds, ...a.betaBuilds].some(b => b.id === v.id) ? `<a href="/download/${v.id}" download>${T.dlThis}</a>` : ''}</div>`).join('')}</div>` : ''}
         <div class="block"><h2>${T.reviews}</h2>
           <form id="rf"><div class="rate" role="radiogroup" aria-label="${T.yourRating}">${[1, 2, 3, 4, 5].map(n => `<button type="button" role="radio" aria-label="${T.outOf5(n)}" data-n="${n}">★</button>`).join('')}</div>
-            <textarea class="field" name="comment" maxlength="500" placeholder="${T.commentPh}">${esc(a.mine?.comment || '')}</textarea>
+            <textarea class="field" name="comment" maxlength="500" aria-label="${T.commentPh}" placeholder="${T.commentPh}">${esc(a.mine?.comment || '')}</textarea>
             ${a.mine && !a.mine.approved ? `<p class="note">${T.pending}</p>` : ''}
             <p class="mt"><button class="btn primary">${a.mine ? T.editReview : T.postReview}</button></p></form>
-          <div>${a.reviews.map(r => `<div class="review"><span class="s" aria-label="${T.outOf5(r.stars)}">${'★'.repeat(r.stars)}${'☆'.repeat(5 - r.stars)}</span><time>${fmtDate(r.createdAt)}</time><p>${esc(r.comment)}</p></div>`).join('')}</div>
+          <div>${a.reviews.map(r => `<div class="review"><span class="s" aria-label="${T.outOf5(r.stars)}">${'★'.repeat(r.stars)}${'☆'.repeat(5 - r.stars)}</span><time>${fmtDate(r.createdAt)}</time><p>${esc(r.comment)}</p>
+            ${r.reply ? `<div class="reply"><b>${T.devReply} <span class="pill">${T.dev}</span></b><p>${esc(r.reply)}</p></div>` : ''}</div>`).join('')}</div>
         </div>
       </div>
       ${best ? `<aside>
@@ -118,8 +160,15 @@ async function detail(id) {
           <button class="btn ghost" id="copyHash">${T.copyHash}</button>
         </div>` : ''}
       </aside>` : ''}
-    </section>`;
+    </section>
+    ${best && best.scan.status !== 'flagged' ? `<div class="sticky">${dlButton(best, a.id)}</div>` : ''}`;
 
+  // Accent de la page tiré de l'icône
+  const img = view.querySelector('.head .icon img');
+  if (img) { const apply = () => { const c = accentFrom(img); if (c) { view.style.setProperty('--accent', c); view.style.setProperty('--accent-h', c); } }; img.complete ? apply() : img.addEventListener('load', apply); }
+  // Bouton de téléchargement collant sur mobile, quand le vrai bouton sort de l'écran
+  const sticky = view.querySelector('.sticky');
+  if (sticky) new IntersectionObserver(([e]) => sticky.classList.toggle('on', !e.isIntersecting && innerWidth < 820)).observe($('#cta'));
   // Notes et avis
   let stars = a.mine?.stars || 0;
   const paint = () => view.querySelectorAll('.rate button').forEach(b => { b.classList.toggle('on', +b.dataset.n <= stars); b.setAttribute('aria-checked', +b.dataset.n === stars); });
@@ -131,35 +180,32 @@ async function detail(id) {
     try { const r = await api(`/api/apps/${id}/reviews`, { method: 'POST', json: { stars, comment: e.target.comment.value } }); toast(r.moderated ? T.thanksMod : T.thanks); detail(id); }
     catch (err) { toast(err.message); }
   };
-  // Partage et signalement
-  $('#share').onclick = async () => {
-    if (navigator.share) return navigator.share({ title: a.name, text: a.tagline || T.discover(a.name), url }).catch(() => {});
-    await navigator.clipboard.writeText(url); toast(T.linkCopied);
-  };
+  $('#share').onclick = () => shareDialog(a, url);
   $('#report').onclick = () => reportDialog(a);
-  // Captures en plein écran
+  $('#follow')?.addEventListener('click', () => followDialog(a));
   view.querySelector('.shots')?.addEventListener('click', e => { const b = e.target.closest('.shot'); if (b) lightbox(a.shots, +b.dataset.i); });
-  // Vérification par glisser-déposer (calcul local, rien n'est envoyé)
   const drop = $('#drop');
   if (drop) {
-    const check = async file => {
+    dropZone(drop, async file => {
       const v = $('#verdict'); v.className = 'verdict'; v.textContent = T.checking;
       const h = await sha256Hex(file), hit = a.versions.find(x => x.sha256 === h);
       v.className = 'verdict ' + (hit ? 'good' : 'bad'); v.innerHTML = (hit ? CHECK : WARN) + ' ' + esc(hit ? T.match(hit.version) : T.mismatch);
-    };
-    drop.querySelector('input').onchange = e => e.target.files[0] && check(e.target.files[0]);
-    drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
-    drop.ondragleave = () => drop.classList.remove('over');
-    drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); e.dataTransfer.files[0] && check(e.dataTransfer.files[0]); };
+    });
     $('#copyHash').onclick = () => navigator.clipboard.writeText(best.sha256).then(() => toast(T.copied));
   }
 }
+function dropZone(drop, check) {
+  drop.querySelector('input').onchange = e => e.target.files[0] && check(e.target.files[0]);
+  drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
+  drop.ondragleave = () => drop.classList.remove('over');
+  drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); e.dataTransfer.files[0] && check(e.dataTransfer.files[0]); };
+}
+const dialog = (cls, html) => { const d = document.createElement('dialog'); d.className = cls; d.innerHTML = html; d.addEventListener('close', () => d.remove()); document.body.append(d); d.showModal(); return d; };
 
 function lightbox(shots, start) {
   let i = start;
-  const d = document.createElement('dialog'); d.className = 'lightbox';
-  d.innerHTML = `<img alt=""><button class="lb-close" aria-label="${T.close}">×</button>
-    ${shots.length > 1 ? `<button class="lb-prev" aria-label="${T.prev}">‹</button><button class="lb-next" aria-label="${T.next}">›</button>` : ''}<p class="lb-count"></p>`;
+  const d = dialog('lightbox', `<img alt=""><button class="lb-close" aria-label="${T.close}">×</button>
+    ${shots.length > 1 ? `<button class="lb-prev" aria-label="${T.prev}">‹</button><button class="lb-next" aria-label="${T.next}">›</button>` : ''}<p class="lb-count"></p>`);
   const show = () => { i = (i + shots.length) % shots.length; d.querySelector('img').src = '/shot/' + shots[i]; d.querySelector('img').alt = T.shotN(i + 1); d.querySelector('.lb-count').textContent = `${i + 1} / ${shots.length}`; };
   d.onclick = e => {
     if (e.target.closest('.lb-prev')) { i--; show(); } else if (e.target.closest('.lb-next')) { i++; show(); }
@@ -168,41 +214,158 @@ function lightbox(shots, start) {
   d.onkeydown = e => { if (e.key === 'ArrowLeft') { i--; show(); } if (e.key === 'ArrowRight') { i++; show(); } };
   let x0 = null; d.ontouchstart = e => { x0 = e.touches[0].clientX; };
   d.ontouchend = e => { if (x0 == null) return; const dx = e.changedTouches[0].clientX - x0; if (Math.abs(dx) > 50) { i += dx < 0 ? 1 : -1; show(); } x0 = null; };
-  d.onclose = () => d.remove();
-  document.body.append(d); show(); d.showModal();
+  show();
 }
 
 function reportDialog(a) {
-  const d = document.createElement('dialog'); d.className = 'sheet';
-  d.innerHTML = `<form method="dialog" class="form"><h2>${T.reportTitle} · ${esc(a.name)}</h2>
+  const d = dialog('sheet', `<form method="dialog" class="form"><h2>${T.reportTitle} · ${esc(a.name)}</h2>
     ${Object.entries(T.reasons).map(([k, v], i) => `<label class="inline"><input type="radio" name="reason" value="${k}" ${i ? '' : 'checked'}> ${v}</label>`).join('')}
     <label>${T.reportMsg}<textarea name="message" rows="4" maxlength="1000"></textarea></label>
-    <p class="cta"><button class="btn primary" value="send">${T.send}</button><button class="btn ghost" value="cancel" formnovalidate>${T.cancel}</button></p></form>`;
-  d.onclose = async () => {
+    <p class="cta"><button class="btn primary" value="send">${T.send}</button><button class="btn ghost" value="cancel" formnovalidate>${T.cancel}</button></p></form>`);
+  d.addEventListener('close', async () => {
     const f = d.querySelector('form');
-    if (d.returnValue === 'send') {
-      try { await api(`/api/apps/${a.id}/report`, { method: 'POST', json: { reason: f.reason.value, message: f.message.value } }); toast(T.reportThanks); }
-      catch (err) { toast(err.message); }
-    }
-    d.remove();
-  };
-  document.body.append(d); d.showModal();
+    if (d.returnValue !== 'send') return;
+    try { await api(`/api/apps/${a.id}/report`, { method: 'POST', json: { reason: f.reason.value, message: f.message.value } }); toast(T.reportThanks); }
+    catch (err) { toast(err.message); }
+  });
 }
 
+// Kit de partage : lien, partage natif et image carrée avec QR code
+function shareDialog(a, url) {
+  const d = dialog('sheet', `<div class="form"><h2>${T.share} · ${esc(a.name)}</h2>
+    <div class="hash">${esc(url)}</div><p class="cta"><button class="btn primary" id="sNative">${T.share}</button><button class="btn ghost" id="sCopy">${T.copyLink}</button></p>
+    <h2 class="mt">${T.shareKit}</h2><p class="muted">${T.shareKitText}</p><canvas class="kit" width="1080" height="1080"></canvas>
+    <p class="cta"><a class="btn ghost" id="sPng" download="${esc(a.slug || a.id)}-raz-store.png">${T.savePng}</a><button class="btn ghost" id="sClose">${T.close}</button></p></div>`);
+  $('#sNative', d).hidden = !navigator.share;
+  $('#sNative', d).onclick = () => navigator.share({ title: a.name, text: a.tagline || T.discover(a.name), url }).catch(() => {});
+  $('#sCopy', d).onclick = () => navigator.clipboard.writeText(url).then(() => toast(T.linkCopied));
+  $('#sClose', d).onclick = () => d.close();
+  const c = $('.kit', d), x = c.getContext('2d'), accent = getComputedStyle(view).getPropertyValue('--accent').trim() || '#2f5bff';
+  const draw = icon => {
+    x.fillStyle = '#fff'; x.fillRect(0, 0, 1080, 1080);
+    x.fillStyle = accent; x.fillRect(0, 0, 1080, 14);
+    const r = 56, ix = 90, iy = 110, s = 220; x.save(); x.beginPath(); x.roundRect(ix, iy, s, s, r); x.clip();
+    if (icon) x.drawImage(icon, ix, iy, s, s); else { x.fillStyle = '#f0f0ee'; x.fillRect(ix, iy, s, s); x.fillStyle = '#111'; x.font = '600 120px system-ui,sans-serif'; x.textAlign = 'center'; x.fillText(a.name[0].toUpperCase(), ix + s / 2, iy + 160); x.textAlign = 'start'; }
+    x.restore();
+    x.fillStyle = '#111'; x.font = '600 84px system-ui,sans-serif'; x.fillText(a.name.slice(0, 18), 90, 450);
+    x.fillStyle = '#6b6b6b'; x.font = '400 38px system-ui,sans-serif'; x.fillText((a.tagline || '').slice(0, 44), 90, 510);
+    const G = QR.encode(url), n = G.length, q = Math.floor(380 / (n + 2)), ox = 1080 - 90 - q * (n + 2), oy = 1080 - 90 - q * (n + 2);
+    x.fillStyle = '#111'; G.forEach((row, i) => row.forEach((on, j) => on && x.fillRect(ox + (j + 1) * q, oy + (i + 1) * q, q, q)));
+    x.font = '600 44px system-ui,sans-serif'; x.fillText('raz', 90, 940); x.fillStyle = '#6b6b6b'; x.font = '400 30px system-ui,sans-serif'; x.fillText(url.replace(/^https?:\/\//, '').slice(0, 34), 90, 990);
+    $('#sPng', d).href = c.toDataURL('image/png');
+  };
+  if (a.hasIcon) { const im = new Image(); im.onload = () => draw(im); im.onerror = () => draw(null); im.src = `/icon/${a.id}`; } else draw(null);
+}
+
+// Abonnement : notification push (sans compte) ou email confirmé
+const unb64 = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+function followDialog(a) {
+  const pushOk = 'PushManager' in window;
+  const d = dialog('sheet', `<form method="dialog" class="form"><h2>${T.followTitle}</h2>
+    ${pushOk ? `<p><button class="btn primary" type="button" id="fPush">🔔 ${T.followPush}</button></p>` : ''}
+    ${CONFIG.email ? `<label>${T.followEmail}<input type="email" name="email" placeholder="${T.emailPh}" autocomplete="email"></label><p><button class="btn ghost" value="mail">${T.send}</button></p>` : ''}
+    <p><button class="btn ghost" value="cancel" formnovalidate>${T.close}</button></p></form>`);
+  $('#fPush', d)?.addEventListener('click', async () => {
+    try {
+      if (await Notification.requestPermission() !== 'granted') return toast(T.pushDenied);
+      const reg = await navigator.serviceWorker.ready;
+      const sub = await reg.pushManager.getSubscription() || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: unb64(CONFIG.vapidKey) });
+      await api(`/api/apps/${a.id}/subscribe`, { method: 'POST', json: { push: sub.toJSON(), lang: LANG } }); toast(T.followOk); d.close();
+    } catch (err) { toast(err.message); }
+  });
+  d.addEventListener('close', async () => {
+    if (d.returnValue !== 'mail') return;
+    try { const r = await api(`/api/apps/${a.id}/subscribe`, { method: 'POST', json: { email: d.querySelector('[name=email]').value, lang: LANG } }); toast(r.pending ? T.followMail : T.followOk); }
+    catch (err) { toast(err.message); }
+  });
+}
+
+// --- Pages secondaires ---
+async function soon() {
+  const list = await api('/api/upcoming');
+  view.innerHTML = `<section class="intro"><h1>${T.soonTitle}</h1><p class="desc mt">${T.soonText}</p></section>
+    <div class="list">${list.map(u => `<div class="line"><div><b>${esc(u.name)}</b>${u.eta ? ` <span class="pill">${esc(u.eta)}</span>` : ''}<br><small>${esc(u.tagline || '')}</small></div>
+      <small class="muted" data-n="${u.id}">${T.votesN(u.votes)}</small><button class="btn ${u.mine ? 'primary' : 'ghost'} small" data-v="${u.id}" aria-pressed="${u.mine}">${u.mine ? T.interestedOn : T.interested}</button></div>`).join('') || `<p class="empty">${T.nothingSoon}</p>`}</div>`;
+  view.querySelector('.list').onclick = async e => {
+    const b = e.target.closest('[data-v]'); if (!b) return;
+    try { const r = await api(`/api/upcoming/${b.dataset.v}/interest`, { method: 'POST' });
+      b.className = `btn ${r.mine ? 'primary' : 'ghost'} small`; b.textContent = r.mine ? T.interestedOn : T.interested; b.setAttribute('aria-pressed', r.mine);
+      view.querySelector(`[data-n="${b.dataset.v}"]`).textContent = T.votesN(r.votes); } catch (err) { toast(err.message); }
+  };
+}
+async function devPage() {
+  const [d, apps] = await Promise.all([api('/api/developer'), catalog || api('/api/apps')]);
+  view.innerHTML = `<section class="intro"><h1>${esc(d.name || 'RAZ')}</h1>${d.role ? `<p class="tag">${esc(d.role)}${d.location ? ' · ' + esc(d.location) : ''}</p>` : ''}
+    ${d.bio ? `<p class="desc mt">${esc(d.bio)}</p>` : ''}${d.links?.length ? `<p class="cta mt">${d.links.map(l => `<a class="btn ghost small" href="${esc(l.url)}" rel="noopener me" target="_blank">${esc(l.label)} ↗</a>`).join('')}</p>` : ''}</section>
+    <section class="cols"><div><h2>${T.devApps}</h2><div class="gallery tight">${apps.map(card).join('')}</div></div>
+      <aside class="panel"><h2>${T.keyTitle}</h2><div class="hash">${fmtCert(d.keyFingerprint)}</div><p class="note">${T.keyText}</p>
+        <p class="mt"><a href="/api/public-key">/api/public-key</a> · <a href="/transparence">${T.footerLedger}</a></p></aside></section>`;
+}
+const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
+async function ledger() {
+  const [list, pem] = await Promise.all([api('/api/ledger'), fetch('/api/public-key').then(r => r.text())]);
+  view.innerHTML = `<section class="intro"><h1>${T.ledgerTitle}</h1><p class="desc mt">${T.ledgerText}</p></section>
+    <p class="verdict" id="lv" role="status">${T.checking}</p>
+    <table class="log"><tbody>${list.map(l => `<tr><td>${new Date(l.t).toLocaleString(LOCALE)}</td><td><b>${esc(T.ev[l.event] || l.event)}</b> · ${esc(l.data.app || '')} ${esc(l.data.version || '')} ${l.data.platform ? '· ' + esc(l.data.platform) : ''}${l.data.channel === 'beta' ? ' · beta' : ''}
+      ${l.data.sha256 ? `<br><small class="muted mono">${l.data.sha256}</small>` : ''}</td><td class="muted mono">#${l.seq} ${l.hash.slice(0, 10)}…</td></tr>`).join('')}</tbody></table>
+    ${list.length ? '' : `<p class="empty">${T.ledgerEmpty}</p>`}`;
+  // Vérification dans le navigateur : chaînage SHA-256 puis signatures Ed25519
+  const v = $('#lv'), chron = [...list].reverse();
+  let ok = true, sigs = true, key = null;
+  try { key = await crypto.subtle.importKey('spki', unb64(pem.replace(/-----[^-]+-----|\s/g, '')), { name: 'Ed25519' }, false, ['verify']); } catch { sigs = false; }
+  for (let i = 0; i < chron.length; i++) {
+    const l = chron[i], body = JSON.stringify({ t: l.t, event: l.event, data: l.data, prev: l.prev });
+    if (hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(body))) !== l.hash) ok = false;
+    if (i && chron[i - 1].hash !== l.prev) ok = false;
+    if (key && !(await crypto.subtle.verify('Ed25519', key, unb64(l.sig), new TextEncoder().encode(l.hash)))) ok = false;
+  }
+  if (!chron.length) return v.remove();
+  v.className = 'verdict ' + (ok ? 'good' : 'bad'); v.innerHTML = (ok ? CHECK : WARN) + ' ' + esc(!ok ? T.ledgerBad : sigs ? T.ledgerOk(chron.length) : T.ledgerChain(chron.length));
+}
+async function offline() {
+  let apps = []; try { apps = (catalog || await api('/api/apps')).filter(a => a.builds.some(b => b.platform !== 'Web')); } catch { /* hors ligne */ }
+  view.innerHTML = `<section class="intro"><h1>${T.offTitle}</h1><p class="desc mt">${T.offText}</p></section>
+    <section class="cols"><div>${apps.length ? `<h2>${T.offPick}</h2><form id="pk" class="list">${apps.map(a => `<label class="line pick"><input type="checkbox" value="${a.id}" checked>${iconHtml(a)}<div><b>${esc(a.name)}</b><br><small>${esc(a.builds.filter(b => b.platform !== 'Web').map(b => `${b.platform} ${b.version} · ${fmtSize(b.size)}`).join(', '))}</small></div></label>`).join('')}
+      <p><button class="btn primary">${T.offGo} ↓</button></p></form>` : ''}</div>
+      <aside class="panel"><h2>${T.offVerify}</h2><label class="drop" id="drop"><input type="file" hidden><b>${T.drop}</b><small>${T.dropHint}</small></label>
+        <p class="verdict" id="verdict" role="status"></p><p class="note">${T.offReady}</p></aside></section>`;
+  $('#pk')?.addEventListener('submit', e => { e.preventDefault(); const ids = [...e.target.querySelectorAll('input:checked')].map(i => i.value); if (ids.length) location.href = '/bundle?apps=' + ids.join(','); });
+  const hashes = await api('/api/hashes').catch(() => []);
+  dropZone($('#drop'), async file => {
+    const v = $('#verdict'); v.className = 'verdict'; v.textContent = T.checking;
+    const h = await sha256Hex(file), hit = hashes.find(x => x.sha256 === h);
+    v.className = 'verdict ' + (hit ? 'good' : 'bad'); v.innerHTML = (hit ? CHECK : WARN) + ' ' + esc(hit ? T.offMatch(hit.app, hit.version, hit.platform) : T.offNone);
+  });
+}
+
+// --- Navigation ---
+const PAGES = { '/bientot': soon, '/dev': devPage, '/transparence': ledger, '/hors-ligne': offline };
 function route() {
-  const m = location.pathname.match(/^\/app\/([a-f0-9]{12})$/);
-  m ? detail(m[1]) : home();
+  const m = location.pathname.match(/^\/app\/([a-f0-9]{12})$/), page = PAGES[location.pathname];
+  const go = () => (m ? detail(m[1]) : page ? page() : home()).catch(err => toast(err.message));
+  document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches ? document.startViewTransition(go) : go();
+  document.querySelectorAll('.top nav a').forEach(a => a.toggleAttribute('aria-current', a.getAttribute('href') === location.pathname));
   if (!location.hash) scrollTo(0, 0);
 }
 document.addEventListener('click', e => {
   const a = e.target.closest('a[href]');
   if (!a || e.metaKey || e.ctrlKey || a.hasAttribute('download') || a.target) return;
   const u = new URL(a.href);
-  if (u.origin === location.origin && (u.pathname === '/' || /^\/app\//.test(u.pathname))) {
-    e.preventDefault(); history.pushState(null, '', u.pathname + u.hash); route();
+  if (u.origin === location.origin && (u.pathname === '/' || /^\/app\//.test(u.pathname) || PAGES[u.pathname])) {
+    e.preventDefault(); history.pushState(null, '', u.pathname + u.search + u.hash); route();
+  }
+});
+// Raccourcis clavier : « / » pour chercher, flèches pour parcourir la galerie
+document.addEventListener('keydown', e => {
+  if (e.target.closest('input,textarea,select,dialog') || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.key === '/') { const s = $('.search'); if (s) { e.preventDefault(); s.focus(); } }
+  if (['ArrowRight', 'ArrowLeft'].includes(e.key) && $('#gallery')) {
+    const items = [...document.querySelectorAll('#gallery .item')], i = items.indexOf(document.activeElement);
+    const n = items[Math.max(0, Math.min(items.length - 1, i + (e.key === 'ArrowRight' ? 1 : -1)))]; if (n) { e.preventDefault(); n.focus(); }
   }
 });
 addEventListener('popstate', route);
-chrome(); route();
-// Store installable (PWA)
+let CONFIG = { email: false };
+chrome();
+api('/api/config').then(c => { CONFIG = c; }).catch(() => {}).finally(route);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});

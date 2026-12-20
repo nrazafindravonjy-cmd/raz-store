@@ -19,7 +19,7 @@ function login(need2fa) {
 
 async function shell() {
   const stats = await api('/api/admin/stats');
-  const tabs = [['apps', 'Apps'], ['new', 'Publier'], ['reviews', 'Avis'], ['reports', 'Signalements'], ['stats', 'Statistiques'], ['security', 'Sécurité'], ['audit', 'Journal']];
+  const tabs = [['apps', 'Apps'], ['new', 'Publier'], ['reviews', 'Avis'], ['reports', 'Signalements'], ['stats', 'Statistiques'], ['roadmap', 'Bientôt'], ['profile', 'Profil'], ['security', 'Sécurité'], ['audit', 'Journal']];
   const badges = { reviews: stats.pending, reports: stats.reports };
   view.innerHTML = `<div class="adm-head"><h1>Admin</h1><button class="btn ghost" id="out">Déconnexion</button></div>
     <nav class="tabs">${tabs.map(([k, l]) => `<button class="chip" data-t="${k}" aria-pressed="${k === tab}">${l}${badges[k] ? `<span class="badge">${badges[k]}</span>` : ''}</button>`).join('')}</nav>
@@ -33,8 +33,8 @@ const act = async (fn, msg) => { try { await fn(); if (msg) toast(msg); reload()
 
 const PANES = {
   async apps() {
-    const apps = await api('/api/apps');
-    $('#pane').innerHTML = `<div class="list">${apps.map(a => `<div class="line">${iconHtml(a)}<div><b>${esc(a.name)}</b><br>
+    const apps = await api('/api/admin/apps');
+    $('#pane').innerHTML = `<div class="list">${apps.map(a => `<div class="line">${iconHtml(a)}<div><b>${esc(a.name)}</b>${a.draft ? ' <span class="pill">brouillon</span>' : ''}${a.featured ? ' <span class="pill">à la une</span>' : ''}<br>
       <small>${a.downloads} téléchargements · ${a.votes} avis · ${a.builds.map(b => `${esc(b.platform)} ${esc(b.version)}`).join(', ') || 'aucun fichier'}</small></div>
       <button class="btn ghost small" data-edit="${a.id}">Gérer</button><a class="btn ghost small" href="/app/${a.id}">Voir</a></div>`).join('') || '<p class="muted">Aucune app. Utilisez l’onglet « Publier ».</p>'}</div>`;
     $('#pane').onclick = e => { const id = e.target.dataset.edit; if (id) edit(id); };
@@ -42,10 +42,11 @@ const PANES = {
   new() { form(); },
   async reviews() {
     const list = await api('/api/admin/reviews');
-    $('#pane').innerHTML = `<div class="list">${list.map(r => `<div class="line"><div><b>${esc(r.app)}</b> <small>${'★'.repeat(r.stars)} · ${fmtDate(r.createdAt)}</small><p>${esc(r.comment)}</p></div>
-      <button class="btn primary small" data-ok="${r.id}">Publier</button><button class="btn danger small" data-del="${r.id}">Supprimer</button></div>`).join('') || '<p class="muted">Aucun commentaire en attente.</p>'}</div>`;
+    $('#pane').innerHTML = `<div class="list">${list.map(r => `<div class="line"><div><b>${esc(r.app)}</b> <small>${'★'.repeat(r.stars)} · ${fmtDate(r.createdAt)}</small><p>${esc(r.comment)}</p>${r.reply ? `<p class="reply"><b>Votre réponse</b> ${esc(r.reply)}</p>` : ''}</div>
+      ${r.approved ? '' : `<button class="btn primary small" data-ok="${r.id}">Publier</button>`}<button class="btn ghost small" data-re="${r.id}">${r.reply ? 'Modifier la réponse' : 'Répondre'}</button><button class="btn danger small" data-del="${r.id}">Supprimer</button></div>`).join('') || '<p class="muted">Aucun commentaire.</p>'}</div>`;
     $('#pane').onclick = e => {
-      const { ok, del } = e.target.dataset;
+      const { ok, del, re } = e.target.dataset;
+      if (re) { const text = prompt('Votre réponse publique (vide pour la retirer) :', list.find(r => r.id == re)?.reply || ''); if (text !== null) act(() => api(`/api/admin/reviews/${re}/reply`, { method: 'POST', json: { text } }), 'Réponse publiée'); }
       if (ok) act(() => api(`/api/admin/reviews/${ok}/approve`, { method: 'POST' }), 'Commentaire publié');
       if (del) act(() => api('/api/admin/reviews/' + del, { method: 'DELETE' }), 'Commentaire supprimé');
     };
@@ -69,14 +70,41 @@ const PANES = {
     $('#pane').innerHTML = `<h2>${total} téléchargement${total > 1 ? 's' : ''} sur 30 jours</h2>
       <div class="chart" role="img" aria-label="Téléchargements par jour sur 30 jours">${s.days.map(d => `<div data-h="${d.n / max * 100}" data-tip="${day(d.day)} : ${d.n}"></div>`).join('')}</div>
       <div class="axis"><span>${day(s.days[0].day)}</span><span>Aujourd'hui</span></div>
-      <h2>Par app</h2><div class="bars">${s.apps.map(a => `<div><span>${esc(a.name)}</span><i data-w="${a.n / amax * 100}"></i><span>${a.n}</span></div>`).join('')}</div>`;
+      <h2>Par app</h2><div class="bars">${s.apps.map(a => `<div><span>${esc(a.name)}</span><i data-w="${a.n / amax * 100}"></i><span>${a.n}</span></div>`).join('')}</div>
+      <div class="row mt">${[['Par pays (langue du navigateur)', s.countries, k => k === '??' ? 'Inconnu' : (new Intl.DisplayNames(['fr'], { type: 'region' }).of(k) || k)], ['Par appareil', s.devices, k => k]].map(([t, l, f]) => {
+        const m = Math.max(1, ...l.map(x => x.n)); return `<div><h2>${t}</h2><div class="bars small">${l.map(x => `<div><span>${esc(f(x.key))}</span><i data-w="${x.n / m * 100}"></i><span>${x.n}</span></div>`).join('') || '<p class="muted">Pas encore de données.</p>'}</div></div>`; }).join('')}</div>
+      <p class="muted mt">${s.subscribers} abonné${s.subscribers > 1 ? 's' : ''} aux notifications. Statistiques anonymes : aucune adresse IP n'est conservée.</p>`;
     // tailles appliquées via le DOM : la CSP interdit les attributs style
     $('#pane').querySelectorAll('[data-h]').forEach(el => el.style.height = el.dataset.h + '%');
     $('#pane').querySelectorAll('[data-w]').forEach(el => el.style.width = el.dataset.w + '%');
   },
+  async roadmap() {
+    const list = await api('/api/upcoming');
+    $('#pane').innerHTML = `<div class="list">${list.map(u => `<div class="line"><div><b>${esc(u.name)}</b> <small>${esc(u.eta || '')} · ${u.votes} intéressé(s)</small><br><small>${esc(u.tagline || '')}</small></div>
+      <button class="btn danger small" data-del="${u.id}">Retirer</button></div>`).join('') || '<p class="muted">Aucune app annoncée.</p>'}</div>
+      <form class="form" id="uf"><h2>Annoncer une app</h2><label>Nom<input name="name" maxlength="50" required></label><label>Description courte<input name="tagline" maxlength="120"></label>
+      <label>Date prévue (texte libre)<input name="eta" maxlength="30" placeholder="Printemps 2027"></label><p><button class="btn primary">Annoncer</button></p></form>`;
+    $('#uf').onsubmit = e => { e.preventDefault(); const f = e.target; act(() => api('/api/admin/upcoming', { method: 'POST', json: { name: f.name.value, tagline: f.tagline.value, eta: f.eta.value } }), 'App annoncée'); };
+    $('#pane').querySelector('.list').onclick = e => { const id = e.target.dataset.del; if (id) act(() => api('/api/admin/upcoming/' + id, { method: 'DELETE' })); };
+  },
+  async profile() {
+    const d = await api('/api/developer');
+    $('#pane').innerHTML = `<form class="form" id="df"><p class="muted">Affiché sur la page publique <a href="/dev">/dev</a>, avec l'empreinte de votre clé de signature.</p>
+      <label>Nom affiché<input name="name" maxlength="60" value="${esc(d.name || '')}"></label><div class="row"><label>Rôle<input name="role" maxlength="80" value="${esc(d.role || '')}"></label><label>Lieu<input name="location" maxlength="60" value="${esc(d.location || '')}"></label></div>
+      <label>Présentation<textarea name="bio" rows="6" maxlength="2000">${esc(d.bio || '')}</textarea></label>
+      <label>Liens (un par ligne : Nom | https://…)<textarea name="links" rows="4">${esc((d.links || []).map(l => l.label + ' | ' + l.url).join('\n'))}</textarea></label>
+      <p><button class="btn primary">Enregistrer</button></p></form>`;
+    $('#df').onsubmit = e => { e.preventDefault(); act(() => api('/api/admin/developer', { method: 'POST', json: Object.fromEntries(new FormData(e.target)) }), 'Profil enregistré'); };
+  },
   async security(s) {
     const { twofa } = await api('/api/me');
-    $('#pane').innerHTML = `<div class="form"><h2>Sauvegarde</h2>
+    const I = s.integrations, on = (k, l, hint) => `<div class="check">${I[k] ? CHECK : WAIT}<div>${l}<small>${I[k] ? 'Configuré' : hint}</small></div></div>`;
+    $('#pane').innerHTML = `<div class="form"><h2>Intégrations</h2><div class="panel">
+      ${on('virustotal', 'Antivirus VirusTotal', 'VIRUSTOTAL_API_KEY')}${on('telegram', 'Alertes Telegram', 'TELEGRAM_BOT_TOKEN et TELEGRAM_CHAT_ID')}${on('adminEmail', 'Alertes par email', 'SMTP_URL, MAIL_FROM et ADMIN_EMAIL')}
+      ${on('email', 'Emails aux abonnés', 'SMTP_URL et MAIL_FROM')}${on('github', 'Publication depuis GitHub', 'GITHUB_WEBHOOK_SECRET')}${on('s3', 'Sauvegarde externe', 'BACKUP_S3_*')}</div>
+      ${s.githubHook ? `<p class="muted">Webhook GitHub (événement « Releases », type JSON) : <span class="mono">${esc(s.githubHook)}</span></p>` : ''}
+      ${I.telegram || I.adminEmail ? '<p><button class="btn ghost" id="alertT">Envoyer une alerte de test</button></p>' : ''}</div>
+      <div class="form"><h2>Sauvegarde</h2>
       <p class="muted">Copie automatique de la base chaque jour${s.externalBackup ? ', avec archive complète envoyée vers le stockage externe' : ' (stockage externe non configuré : voir BACKUP_S3_* dans le README)'}.
       Dernière sauvegarde : ${s.lastBackup ? fmtDate(s.lastBackup) : 'aucune pour l’instant'}.</p>
       <p><a class="btn ghost" href="/api/admin/backup" download>Télécharger une sauvegarde complète</a></p></div>
@@ -84,6 +112,7 @@ const PANES = {
       <p class="muted">${twofa ? 'Active : un code à 6 chiffres est demandé à chaque connexion.' : 'Inactive. Activez-la pour qu’un mot de passe volé ne suffise pas.'}</p>
       <div id="tf">${twofa ? `<label>Code actuel pour désactiver<input name="code" inputmode="numeric" maxlength="6"></label><p><button class="btn danger" id="off">Désactiver</button></p>`
         : '<p><button class="btn primary" id="setup">Activer</button></p>'}</div></div>`;
+    $('#alertT')?.addEventListener('click', () => act(() => api('/api/admin/alert-test', { method: 'POST' }), 'Alerte envoyée'));
     $('#off')?.addEventListener('click', () => act(() => api('/api/admin/2fa/disable', { method: 'POST', json: { code: $('#tf input').value } }), 'Double authentification désactivée'));
     $('#setup')?.addEventListener('click', async () => {
       const { secret, uri } = await api('/api/admin/2fa/setup', { method: 'POST' });
@@ -100,40 +129,65 @@ const FIELDS = cur => `
   <label>Nom<input name="name" maxlength="50" required value="${esc(cur?.name || '')}"></label>
   <label>Phrase d'accroche<input name="tagline" maxlength="90" placeholder="Ce que fait l'app, en une ligne" value="${esc(cur?.tagline || '')}"></label>
   <label>Catégorie<input name="category" maxlength="30" placeholder="Outil, Jeu, Finance…" value="${esc(cur?.category || '')}"></label>
-  <label>Description<textarea name="description" rows="6" maxlength="3000">${esc(cur?.description || '')}</textarea></label>
+  <label>Description<textarea name="description" rows="6" maxlength="4000">${esc(cur?.description || '')}</textarea></label>
+  <div class="row"><label>Lien court (store/<b>nom</b>)<input name="slug" maxlength="30" pattern="[a-z0-9-]*" placeholder="meteo" value="${esc(cur?.slug || '')}"></label>
+    <label>Dépôt GitHub (publication auto)<input name="github_repo" maxlength="100" placeholder="moi/mon-app" value="${esc(cur?.githubRepo || '')}"></label></div>
+  <label class="inline"><input type="checkbox" name="featured" value="1" ${cur?.featured ? 'checked' : ''}> Mettre à la une sur l'accueil</label>
+  <label class="inline"><input type="checkbox" name="draft" value="1" ${cur?.draft ? 'checked' : ''}> Brouillon (visible par vous seul, via « Voir »)</label>
+  <label>Vidéo de démonstration (MP4 ou WebM, 100 Mo max)<input type="file" name="video" accept=".mp4,.webm"></label>
   <div class="row"><label>Icône (carrée, 1 Mo max)<input type="file" name="icon" accept=".png,.jpg,.jpeg,.webp"></label>
     <label>Captures d'écran (8 max, 3 Mo chacune)<input type="file" name="shots" multiple accept=".png,.jpg,.jpeg,.webp"></label></div>
   <h2 class="mt">${cur ? 'Nouvelle version (facultatif)' : 'Fichier'}</h2>
-  <label>Fichier .apk .exe .msi .dmg .pkg .deb .appimage .zip<input type="file" name="file" accept=".apk,.aab,.exe,.msi,.dmg,.pkg,.deb,.appimage,.zip" ${cur ? '' : 'required'}></label>
+  <label>Fichier .apk .exe .msi .dmg .pkg .deb .appimage .zip <small>(un APK pré-remplit le formulaire)</small><input type="file" name="file" accept=".apk,.aab,.exe,.msi,.dmg,.pkg,.deb,.appimage,.zip" ${cur ? '' : 'required'}></label>
   <label class="inline"><input type="checkbox" name="webapp" value="1" ${cur?.builds?.some(b => b.platform === 'Web') ? 'checked' : ''}> C'est une app web (zip contenant un index.html)</label>
-  <div class="row"><label>Numéro de version<input name="version" maxlength="20" placeholder="1.0.0"></label><span></span></div>
-  <label>Quoi de neuf<textarea name="notes" rows="3" maxlength="2000" placeholder="Corrections, nouveautés…"></textarea></label>`;
+  <div class="row"><label>Numéro de version<input name="version" maxlength="20" placeholder="1.0.0"></label>
+    <label>Canal<select name="channel"><option value="stable">Stable (public)</option><option value="beta">Bêta (lien secret)</option></select></label></div>
+  <label>Publier plus tard (facultatif)<input type="datetime-local" name="publishAt"></label>
+  <label>Quoi de neuf <small>(**gras**, \`code\`, listes avec « - », liens https)</small><textarea name="notes" rows="4" maxlength="4000" placeholder="- Corrections&#10;- Nouveautés"></textarea></label>
+  <input type="hidden" name="iconData">`;
 
 function form(cur) {
   $('#pane').innerHTML = `<form class="form" id="pf">${FIELDS(cur)}<div class="progress" hidden><i></i></div><p class="cta"><button class="btn primary" id="go">${cur ? 'Enregistrer' : 'Publier'}</button></p></form>`;
+  // Dépôt d'un APK : envoi immédiat, puis nom, version et icône détectés pré-remplis
+  let pre = null; const f0 = $('#pf');
+  f0.file.onchange = async () => {
+    const file = f0.file.files[0]; pre = null; if (!file || !/\.apk$/i.test(file.name)) return;
+    try {
+      const r = await upload(file, $('#pf .progress')); pre = { ...r, file };
+      const d = r.detected || {};
+      if (d.version && !f0.version.value) f0.version.value = d.version;
+      if (d.name && !f0.name.value) f0.name.value = d.name;
+      if (d.icon && !cur?.hasIcon) f0.iconData.value = d.icon;
+      toast('APK analysé' + (d.package ? ' : ' + d.package : ''));
+    } catch (err) { toast(err.message); }
+  };
   $('#pf').onsubmit = async e => {
     e.preventDefault();
     const fd = new FormData(e.target); if (cur) fd.append('id', cur.id);
     const file = fd.get('file'); fd.delete('file');
+    const video = fd.get('video'); fd.delete('video');
+    if (fd.get('publishAt')) fd.set('publishAt', new Date(fd.get('publishAt')).toISOString()); else fd.delete('publishAt');
+    if (!fd.get('iconData') || fd.get('icon')?.size) fd.delete('iconData');
     if (!fd.get('icon')?.size) fd.delete('icon');
     if (!fd.getAll('shots').some(f => f.size)) fd.delete('shots');
     const go = $('#go'); go.disabled = true;
     try {
       if (file?.size) { // le gros fichier part seul, en flux, avec une barre de progression
         go.textContent = 'Envoi du fichier…';
-        const { token } = await upload(file, $('#pf .progress'));
+        const { token } = pre?.file === file ? pre : await upload(file, $('#pf .progress'));
         fd.append('upload', token); fd.append('filename', file.name);
       }
+      if (video?.size) { go.textContent = 'Envoi de la vidéo…'; const { token } = await upload(video, $('#pf .progress'), 'video'); fd.append('videoUpload', token); fd.append('videoName', video.name); }
       go.textContent = 'Vérification et signature…';
       await api('/api/admin/apps', { method: 'POST', body: fd }); toast(cur ? 'App mise à jour' : 'App publiée'); cur ? edit(cur.id) : (tab = 'apps', reload()); }
     catch (err) { toast(err.message); go.disabled = false; go.textContent = cur ? 'Enregistrer' : 'Publier'; }
   };
 }
 
-function upload(file, bar) {
+function upload(file, bar, kind) {
   return new Promise((ok, ko) => {
     const x = new XMLHttpRequest(); bar.hidden = false;
-    x.open('POST', '/api/admin/uploads'); x.responseType = 'json';
+    x.open('POST', '/api/admin/uploads?name=' + encodeURIComponent(file.name) + (kind ? '&kind=' + kind : '')); x.responseType = 'json';
     x.upload.onprogress = e => { if (e.lengthComputable) bar.firstElementChild.style.width = (e.loaded / e.total * 100) + '%'; };
     x.onload = () => { bar.hidden = true; x.status < 300 ? ok(x.response) : ko(new Error(x.response?.error || 'Envoi refusé')); };
     x.onerror = () => { bar.hidden = true; ko(new Error('Envoi interrompu')); };
@@ -145,14 +199,18 @@ async function edit(id) {
   const a = await api('/api/admin/apps/' + id);
   const SCAN = { clean: 'sain', flagged: 'MENACE', pending: 'analyse en cours', unconfigured: 'antivirus non configuré', error: 'erreur d’analyse' };
   $('#pane').innerHTML = `<p><button class="btn ghost small" id="backL">← Toutes les apps</button></p>
-    <div class="adm-head"><h1>${esc(a.name)}</h1><button class="btn danger" id="delApp">Supprimer l'app</button></div>
+    <div class="adm-head"><h1>${esc(a.name)}</h1><span class="cta"><a class="btn ghost" href="/app/${a.id}">${a.draft ? 'Aperçu' : 'Voir'}</a><button class="btn danger" id="delApp">Supprimer l'app</button></span></div>
+    <p class="muted">Lien bêta secret : <span class="mono" id="betaL">${location.origin}/app/${a.id}?beta=${esc(a.betaToken || '')}</span> <button class="btn ghost small" id="betaNew">Renouveler</button>
+      ${a.hasVideo ? ' · <button class="btn ghost small" id="delVid">Retirer la vidéo</button>' : ''}</p>
     <h2 class="mt">Versions</h2><div class="list">${a.versions.map(v => `<div class="line"><div><b>${esc(v.platform)} ${esc(v.version)}</b>
-      ${a.builds.some(b => b.id === v.id) ? '<span class="badge">en ligne</span>' : ''}<br><small>${fmtDate(v.createdAt)} · ${fmtSize(v.size)} · ${SCAN[v.scan.status] || '—'}</small></div>
+      ${[...a.builds, ...a.betaBuilds].some(b => b.id === v.id) ? '<span class="badge">en ligne</span>' : ''}${v.channel === 'beta' ? ' <span class="pill">bêta</span>' : ''}${v.scheduled ? ` <span class="pill">programmée ${new Date(v.scheduled).toLocaleString('fr-FR')}</span>` : ''}<br><small>${fmtDate(v.createdAt)} · ${fmtSize(v.size)} · ${SCAN[v.scan.status] || '—'}</small></div>
       <button class="btn ghost small" data-scan="${v.id}">Re-scanner</button><button class="btn danger small" data-dv="${v.id}">Retirer</button></div>`).join('') || '<p class="muted">Aucune version.</p>'}</div>
     ${a.shots.length ? `<h2>Captures</h2><div class="thumbs">${a.shots.map(s => `<div class="thumb"><img src="/shot/${s}" alt=""><button data-ds="${s}" aria-label="Supprimer">×</button></div>`).join('')}</div>` : ''}
     <div id="ef"></div>`;
   const keep = $('#pane').innerHTML; form(a); $('#pane').insertAdjacentHTML('afterbegin', keep); $('#ef').replaceWith($('#pf'));
   $('#backL').onclick = () => { tab = 'apps'; reload(); };
+  $('#betaNew').onclick = () => confirm('L’ancien lien bêta ne marchera plus. Continuer ?') && api(`/api/admin/apps/${id}/beta-link`, { method: 'POST' }).then(() => edit(id));
+  $('#delVid')?.addEventListener('click', () => api(`/api/admin/apps/${id}/video`, { method: 'DELETE' }).then(() => edit(id)));
   $('#delApp').onclick = () => confirm('Supprimer définitivement cette app, ses versions et ses avis ?') && act(() => api('/api/admin/apps/' + id, { method: 'DELETE' }), 'App supprimée');
   $('#pane').onclick = async e => {
     const { scan, dv, ds } = e.target.dataset;
