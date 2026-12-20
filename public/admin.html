@@ -1,11 +1,11 @@
 <!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex"><title>RAZ STORE — Admin</title><link rel="stylesheet" href="/style.css"></head>
-<body><header><a class="logo" href="/">RAZ<span>STORE</span></a><nav><a href="/">Store</a></nav></header>
-<section class="hero"><h1>Admin.</h1><p>Publie une app. Le serveur la hache, la signe et la scanne.</p></section>
-<form class="admin" id="login"><input type="password" id="pw" placeholder="Mot de passe admin" required autocomplete="current-password"><button class="btn">Connexion</button></form>
+<body><header class="xs"><a href="/">RAZ Store</a><nav><a href="/">Store</a></nav></header>
+<main><div class="band" style="border:0;padding-top:24px"><span>Admin</span><span class="xs" style="font-size:11px;letter-spacing:0">Hachage, signature<br>et scan automatiques</span></div>
+<form class="admin" id="login"><input type="password" id="pw" placeholder="Mot de passe" required autocomplete="current-password"><button class="btn main">Connexion</button></form>
 <form class="admin" id="up" hidden>
-  <input id="name" placeholder="Nom de l'app" required maxlength="60"><input id="version" placeholder="Version (ex. 1.2.0)" maxlength="20">
-  <input id="category" placeholder="Catégorie (Jeu, Outil…)" maxlength="30"><textarea id="description" rows="5" placeholder="Description" maxlength="1000"></textarea>
-  <input type="file" id="file" required accept=".apk,.aab,.exe,.msi,.dmg,.pkg,.zip,.appimage,.deb"><button class="btn">↑ Publier</button>
-  <div id="list"></div></form>
+  <input id="name" placeholder="Nom de l'app" required maxlength="60"><input id="version" placeholder="Version" maxlength="20">
+  <input id="category" placeholder="Catégorie" maxlength="30"><textarea id="description" rows="4" placeholder="Description" maxlength="1000"></textarea>
+  <input type="file" id="file" required accept=".apk,.aab,.exe,.msi,.dmg,.pkg,.zip,.appimage,.deb"><button class="btn main">Publier ↑</button>
+  <div id="list" class="xs"></div></form></main>
 <script src="/admin.js"></script></body></html>

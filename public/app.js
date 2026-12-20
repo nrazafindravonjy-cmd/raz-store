@@ -1,67 +1,77 @@
 'use strict';
 const $ = (s, el = document) => el.querySelector(s);
-const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
 const size = b => b > 1e6 ? (b / 1e6).toFixed(1) + ' Mo' : (b / 1e3).toFixed(0) + ' Ko';
-const toast = m => { const t = document.createElement('div'); t.className = 'toast'; t.textContent = m; document.body.append(t); setTimeout(() => t.remove(), 2200); };
-const scanTag = s => s?.status === 'propre' ? '<span class="tag ok">✓ 0 virus</span>' : s?.status === 'alerte' ? '<span class="tag bad">⚠ alerte</span>' : '<span class="tag">✓ signé</span>';
+const pad = n => String(n).padStart(2, '0');
+const toast = m => { const t = document.createElement('div'); t.className = 'toast xs'; t.textContent = m; document.body.append(t); setTimeout(() => t.remove(), 2200); };
+// Couleur stable par app, dérivée de son id
+const hue = id => parseInt(id.slice(0, 4), 16) % 360;
+const bg = a => `background:linear-gradient(160deg,hsl(${hue(a.id)} 55% 55%),hsl(${(hue(a.id) + 30) % 360} 60% 25%))`;
+const tile = (a, cls = '') => `<div class="tile ${cls}" style="${bg(a)}">${esc(a.name[0])}</div>`;
+const scanTxt = s => s?.status === 'propre' ? '<span class="ok">0 virus</span>' : s?.status === 'alerte' ? '<span class="bad">Alerte</span>' : 'Signé';
 const view = $('#view');
 
 async function home() {
   const apps = await (await fetch('/api/apps')).json();
+  const deck = apps.slice(0, 3).reverse();
   view.innerHTML = `
-  <section class="hero"><h1>Mes apps.<br><em>Zéro</em> virus.</h1><p>Chaque fichier est signé Ed25519, haché SHA-256 et scanné. Vérifie avant d'installer.</p></section>
-  <div class="ticker" aria-hidden="true"><div>${'★ SIGNÉ ED25519 ★ SHA-256 PUBLIC ★ SCAN VIRUSTOTAL ★ HTTPS ONLY ★ AUCUN TRACKER '.repeat(8)}</div></div>
-  <div class="bar"><input id="q" placeholder="CHERCHER UNE APP…" aria-label="Chercher"></div>
-  <div class="grid" id="grid"></div>
-  <section id="securite" class="detail"><section><h2>Comment on te protège.</h2></section><section>${checks()}</section></section>`;
+  <section class="hero">
+    <div class="stack">${deck.map(a => `<i style="${bg(a)}"></i>`).join('') || '<i style="background:#111"></i>'}</div>
+    <h1 class="title"><span>Mes apps,</span><span>signées et</span><span>vérifiées</span></h1>
+  </section>
+  <section class="rail-wrap" id="apps">
+    <div class="rail" id="rail"></div>
+    <div class="ctrl xs"><input id="q" placeholder="Chercher une app" aria-label="Chercher">
+      <div class="arrows"><button id="prev" aria-label="Précédent">←</button><button id="next" aria-label="Suivant">→</button></div></div>
+  </section>
+  <div class="band"><span id="count">${pad(apps.length)}</span><span>Apps</span></div>
+  <section id="securite" class="detail"><div class="xs">Sécurité</div><div>${specs()}</div></section>`;
   const render = q => {
     const list = apps.filter(a => (a.name + a.category + a.description).toLowerCase().includes(q.toLowerCase()));
-    $('#grid').innerHTML = list.length ? list.map(a => `
-      <a class="card" href="/app/${a.id}"><div class="icon">${esc(a.name[0])}</div><h3>${esc(a.name)}</h3>
-      <div class="meta"><span>${esc(a.category)}</span><span>v${esc(a.version)}</span><span>${a.rating ? '★ ' + a.rating : 'Pas noté'}</span><span>${a.downloads} DL</span></div>
-      <div class="meta">${scanTag(a.scan)}</div></a>`).join('') : '<div class="empty">AUCUNE APP POUR L\'INSTANT.</div>';
+    $('#count').textContent = pad(list.length);
+    $('#rail').innerHTML = list.length ? list.map(a => `<a class="card" href="/app/${a.id}">${tile(a)}
+      <div class="xs">${esc(a.name)}</div><div class="xs mute">${esc(a.category)} · ${a.rating ? '★ ' + a.rating : 'v' + esc(a.version)}</div></a>`).join('')
+      : '<div class="empty xs">Aucune app pour l\'instant</div>';
   };
   render(''); $('#q').oninput = e => render(e.target.value);
+  const step = d => $('#rail').scrollBy({ left: d * $('#rail').clientWidth * .8, behavior: 'smooth' });
+  $('#prev').onclick = () => step(-1); $('#next').onclick = () => step(1);
 }
 
-const checks = (a = {}) => `<div class="box"><h4>Protections</h4>
-  <div class="check"><b>01</b>Fichier signé par la clé privée du store (Ed25519).</div>
-  <div class="check"><b>02</b>Empreinte SHA-256 publiée : compare-la après téléchargement.</div>
-  <div class="check"><b>03</b>Scan VirusTotal (70+ antivirus) ; téléchargement bloqué si alerte.</div>
-  <div class="check"><b>04</b>Seul l'admin peut publier (mot de passe + limite d'essais).</div>
-  <div class="check"><b>05</b>Headers stricts (CSP, HSTS, nosniff), aucun script tiers.</div></div>`;
+const specs = () => `<div class="specs xs">${[
+  ['01 Signature', 'Chaque fichier est signé par la clé privée du store (Ed25519).'],
+  ['02 Empreinte', 'Le SHA-256 est publié : compare-le après téléchargement.'],
+  ['03 Antivirus', 'Scan VirusTotal (70+ moteurs) ; téléchargement bloqué si alerte.'],
+  ['04 Publication', 'Seul l\'admin publie, avec mot de passe et limite d\'essais.'],
+  ['05 Navigateur', 'CSP stricte, HSTS, aucun script ni tracker tiers.']].map(([h, t]) => `<div class="spec"><h4>${h}</h4>${t}</div>`).join('')}</div>`;
 
 async function detail(id) {
-  const r = await fetch('/api/apps/' + id); if (!r.ok) return view.innerHTML = '<div class="empty">APP INTROUVABLE.</div>';
-  const a = await r.json(); const mine = +localStorage.getItem('rate:' + id) || 0;
-  const s = a.scan || {};
-  view.innerHTML = `<div class="detail"><section>
-    <div class="icon">${esc(a.name[0])}</div><br><h2>${esc(a.name)}</h2><br>
-    <div class="meta"><span class="tag">${esc(a.category)}</span><span class="tag">v${esc(a.version)}</span><span class="tag">${size(a.size)}</span><span class="tag">${a.downloads} DL</span>${scanTag(s)}</div>
-    <div class="actions">${s.status === 'alerte' ? '<span class="tag bad">TÉLÉCHARGEMENT BLOQUÉ</span>' : `<a class="btn" href="/download/${a.id}">↓ Télécharger</a>`}
-      <button class="btn alt" id="share">↗ Partager</button><button class="btn alt" id="copy">⧉ Lien</button></div>
-    <p>${esc(a.description).replace(/\n/g, '<br>')}</p>
-    <div class="box"><h4>Ta note — moyenne ${a.rating ?? '—'} (${a.votes} votes)</h4><div class="stars" id="stars">
-      ${[1, 2, 3, 4, 5].map(n => `<button data-n="${n}" class="${n <= mine ? 'on' : ''}" aria-label="${n} étoiles">★</button>`).join('')}</div></div>
-  </section><section>
-    <div class="box"><h4>Empreinte SHA-256</h4><code class="hash">${a.sha256}</code></div>
-    <div class="box"><h4>Signature Ed25519</h4><code class="hash">${a.signature}</code></div>
-    <div class="box"><h4>Scan antivirus</h4><code>${s.status === 'propre' ? `0 détection / ${s.engines} moteurs` : s.status === 'alerte' ? `${s.malicious} malveillant, ${s.suspicious} suspect` : 'Scan en attente / non configuré'}</code>
-      ${s.link ? `<br><a href="${esc(s.link)}" target="_blank" rel="noopener">Voir le rapport ↗</a>` : ''}</div>
-    <div class="box"><h4>Vérifier toi-même</h4><code>Windows : certutil -hashfile ${esc(a.filename)} SHA256<br>Mac/Linux : shasum -a 256 ${esc(a.filename)}</code></div>
-    ${checks()}
-  </section></div>`;
-  const link = location.href;
-  $('#copy').onclick = () => navigator.clipboard.writeText(link).then(() => toast('LIEN COPIÉ'));
-  $('#share').onclick = () => navigator.share ? navigator.share({ title: a.name, text: 'Télécharge ' + a.name + ' sur RAZ STORE', url: link }).catch(() => {})
-    : navigator.clipboard.writeText(link).then(() => toast('LIEN COPIÉ'));
+  const r = await fetch('/api/apps/' + id); if (!r.ok) return view.innerHTML = '<div class="empty xs">App introuvable</div>';
+  const a = await r.json(), s = a.scan || {}, mine = +localStorage.getItem('rate:' + id) || 0;
+  view.innerHTML = `<section class="detail"><div>${tile(a)}</div><div>
+    <h2>${esc(a.name)}</h2>
+    <div class="facts xs"><span><b>Catégorie</b>${esc(a.category)}</span><span><b>Version</b>${esc(a.version)}</span><span><b>Taille</b>${size(a.size)}</span>
+      <span><b>Téléchargements</b>${a.downloads}</span><span><b>Note</b>${a.rating ?? '—'} (${a.votes})</span><span><b>Statut</b>${scanTxt(s)}</span></div>
+    <div class="actions">${s.status === 'alerte' ? '<span class="xs bad">Téléchargement bloqué</span>' : `<a class="btn main" href="/download/${a.id}">Télécharger ↓</a>`}
+      <button class="btn" id="share">Partager ↗</button><button class="btn" id="copy">Copier le lien</button></div>
+    <p class="desc">${esc(a.description).replace(/\n/g, '<br>')}</p>
+    <div class="xs">Ta note</div><div class="stars" id="stars">${[1, 2, 3, 4, 5].map(n => `<button data-n="${n}" class="${n <= mine ? 'on' : ''}" aria-label="${n} étoiles">★</button>`).join('')}</div>
+    <div class="specs xs">
+      <div class="spec"><h4>SHA-256</h4><code>${a.sha256}</code></div>
+      <div class="spec"><h4>Signature Ed25519</h4><code>${a.signature}</code></div>
+      <div class="spec"><h4>Antivirus</h4>${s.status === 'propre' ? `0 détection / ${s.engines} moteurs` : s.status === 'alerte' ? `${s.malicious} malveillant, ${s.suspicious} suspect` : 'Scan en attente'}${s.link ? ` · <a href="${esc(s.link)}" target="_blank" rel="noopener">Rapport ↗</a>` : ''}</div>
+      <div class="spec"><h4>Vérifier toi-même</h4><code>certutil -hashfile ${esc(a.filename)} SHA256<br>shasum -a 256 ${esc(a.filename)}</code></div>
+    </div></div></section>`;
+  const link = location.href, copy = () => navigator.clipboard.writeText(link).then(() => toast('Lien copié'));
+  $('#copy').onclick = copy;
+  $('#share').onclick = () => navigator.share ? navigator.share({ title: a.name, text: 'Télécharge ' + a.name + ' sur RAZ Store', url: link }).catch(() => {}) : copy();
   $('#stars').onclick = async e => {
     const n = +e.target.dataset.n; if (!n) return;
     const r = await fetch(`/api/apps/${id}/rate`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ stars: n }) });
-    if (r.ok) { localStorage.setItem('rate:' + id, n); toast('MERCI ★' + n); detail(id); } else toast((await r.json()).error);
+    if (r.ok) { localStorage.setItem('rate:' + id, n); toast('Merci ★' + n); detail(id); } else toast((await r.json()).error);
   };
 }
 
-const route = () => { const m = location.pathname.match(/^\/app\/([a-f0-9]{16})$/); m ? detail(m[1]) : home(); scrollTo(0, 0); };
+const route = () => { const m = location.pathname.match(/^\/app\/([a-f0-9]{16})$/); m ? detail(m[1]) : home(); if (!location.hash) scrollTo(0, 0); };
 document.addEventListener('click', e => { const a = e.target.closest('a[href^="/app/"],a[href="/"]'); if (a) { e.preventDefault(); history.pushState(0, '', a.href); route(); } });
 addEventListener('popstate', route); route();

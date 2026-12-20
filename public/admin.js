@@ -5,8 +5,8 @@ const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';'
 const auth = () => ({ Authorization: 'Bearer ' + token });
 async function list() {
   const apps = await (await fetch('/api/apps')).json();
-  $('#list').innerHTML = apps.map(a => `<div class="box"><h4>${esc(a.name)} v${esc(a.version)} — ${a.downloads} DL — scan : ${esc(a.scan?.status)}</h4>
-    <button type="button" class="btn alt" data-scan="${a.id}">Re-scanner</button> <button type="button" class="btn alt" data-del="${a.id}">Supprimer</button></div>`).join('');
+  $('#list').innerHTML = apps.map(a => `<div class="adm"><span>${esc(a.name)} v${esc(a.version)} · ${a.downloads} DL · scan ${esc(a.scan?.status)}</span>
+    <span><button type="button" class="btn" data-scan="${a.id}">Re-scanner</button> <button type="button" class="btn" data-del="${a.id}">Supprimer</button></span></div>`).join('');
 }
 const show = () => { $('#login').hidden = true; $('#up').hidden = false; list(); };
 if (token) show();
