@@ -1,0 +1,49 @@
+:root{--bg:#f2f0e9;--ink:#0a0a0a;--acid:#d4ff00;--red:#ff3b1f;--line:3px solid var(--ink);--mono:ui-monospace,"JetBrains Mono",Menlo,monospace;--sans:"Inter","Helvetica Neue",Arial,sans-serif}
+*{box-sizing:border-box;margin:0}
+body{background:var(--bg);color:var(--ink);font-family:var(--sans);min-height:100vh}
+a{color:inherit}
+header{display:flex;justify-content:space-between;align-items:stretch;border-bottom:var(--line);position:sticky;top:0;background:var(--bg);z-index:5}
+.logo{font-weight:900;font-size:28px;letter-spacing:-.04em;padding:14px 20px;border-right:var(--line);text-decoration:none}
+.logo span{background:var(--acid);padding:0 6px}
+nav{display:flex}nav a{font-family:var(--mono);text-transform:uppercase;font-size:13px;padding:0 20px;display:flex;align-items:center;border-left:var(--line);text-decoration:none}
+nav a:hover{background:var(--ink);color:var(--acid)}
+.hero{border-bottom:var(--line);padding:56px 20px 32px;display:grid;grid-template-columns:1fr auto;gap:24px;align-items:end}
+.hero h1{font-size:clamp(48px,10vw,150px);line-height:.95;letter-spacing:-.06em;font-weight:900;text-transform:uppercase}
+.hero h1 em{font-style:normal;-webkit-text-stroke:3px var(--ink);color:transparent}
+.hero p{font-family:var(--mono);max-width:320px;font-size:14px}
+.ticker{border-bottom:var(--line);background:var(--ink);color:var(--acid);font-family:var(--mono);font-size:13px;white-space:nowrap;overflow:hidden;padding:10px 0}
+.ticker div{display:inline-block;animation:t 30s linear infinite}@keyframes t{to{transform:translateX(-50%)}}
+@media (prefers-reduced-motion:reduce){.ticker div{animation:none}}
+.bar{display:flex;border-bottom:var(--line)}
+.bar input{flex:1;border:0;background:transparent;font:700 20px var(--sans);padding:18px 20px;outline:none}
+.bar input:focus{background:#fff}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr))}
+.card{border-right:var(--line);border-bottom:var(--line);padding:22px;display:flex;flex-direction:column;gap:14px;text-decoration:none;transition:background .1s}
+.card:hover{background:var(--acid)}
+.icon{width:72px;height:72px;border:var(--line);display:grid;place-items:center;font:900 32px var(--sans);background:#fff;box-shadow:6px 6px 0 var(--ink)}
+.card h3{font-size:26px;letter-spacing:-.03em;font-weight:900}
+.meta{font-family:var(--mono);font-size:12px;text-transform:uppercase;display:flex;gap:10px;flex-wrap:wrap}
+.tag{border:2px solid var(--ink);padding:2px 6px}
+.tag.ok{background:var(--acid)}.tag.bad{background:var(--red);color:#fff}
+.btn{font:800 15px var(--sans);text-transform:uppercase;border:var(--line);background:var(--ink);color:var(--acid);padding:14px 22px;cursor:pointer;text-decoration:none;display:inline-flex;gap:8px;align-items:center;box-shadow:5px 5px 0 var(--ink);transition:transform .08s,box-shadow .08s}
+.btn:hover{transform:translate(-2px,-2px);box-shadow:7px 7px 0 var(--ink)}
+.btn:active{transform:translate(5px,5px);box-shadow:0 0 0}
+.btn.alt{background:#fff;color:var(--ink)}
+.detail{display:grid;grid-template-columns:1.3fr 1fr;border-bottom:var(--line)}
+.detail>section{padding:32px 20px}.detail>section+section{border-left:var(--line)}
+.detail h2{font-size:clamp(40px,7vw,96px);font-weight:900;letter-spacing:-.05em;line-height:.9}
+.actions{display:flex;gap:14px;flex-wrap:wrap;margin:28px 0}
+.stars{display:flex;gap:4px}.stars button{font-size:34px;background:none;border:0;cursor:pointer;line-height:1;color:var(--ink);opacity:.25}
+.stars button.on{opacity:1}
+.box{border:var(--line);padding:16px;margin-top:18px;background:#fff}
+.box h4{font-family:var(--mono);text-transform:uppercase;font-size:12px;margin-bottom:10px}
+code,.hash{font-family:var(--mono);font-size:12px;word-break:break-all}
+.check{display:flex;gap:10px;font-family:var(--mono);font-size:13px;padding:6px 0;border-bottom:1px dashed var(--ink)}
+.check:last-child{border:0}
+.check b{min-width:22px}
+.toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--acid);font-family:var(--mono);padding:12px 18px;border:var(--line)}
+.empty{padding:80px 20px;font-family:var(--mono);text-align:center}
+form.admin{display:grid;gap:12px;max-width:640px;padding:32px 20px}
+form.admin input,form.admin textarea,form.admin select{border:var(--line);padding:12px;font:16px var(--sans);background:#fff}
+footer{padding:24px 20px;font-family:var(--mono);font-size:12px;display:flex;justify-content:space-between}
+@media(max-width:760px){.hero,.detail{grid-template-columns:1fr}.detail>section+section{border-left:0;border-top:var(--line)}nav a{padding:0 12px}}

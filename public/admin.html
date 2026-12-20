@@ -1,0 +1,11 @@
+<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex"><title>RAZ STORE — Admin</title><link rel="stylesheet" href="/style.css"></head>
+<body><header><a class="logo" href="/">RAZ<span>STORE</span></a><nav><a href="/">Store</a></nav></header>
+<section class="hero"><h1>Admin.</h1><p>Publie une app. Le serveur la hache, la signe et la scanne.</p></section>
+<form class="admin" id="login"><input type="password" id="pw" placeholder="Mot de passe admin" required autocomplete="current-password"><button class="btn">Connexion</button></form>
+<form class="admin" id="up" hidden>
+  <input id="name" placeholder="Nom de l'app" required maxlength="60"><input id="version" placeholder="Version (ex. 1.2.0)" maxlength="20">
+  <input id="category" placeholder="Catégorie (Jeu, Outil…)" maxlength="30"><textarea id="description" rows="5" placeholder="Description" maxlength="1000"></textarea>
+  <input type="file" id="file" required accept=".apk,.aab,.exe,.msi,.dmg,.pkg,.zip,.appimage,.deb"><button class="btn">↑ Publier</button>
+  <div id="list"></div></form>
+<script src="/admin.js"></script></body></html>
