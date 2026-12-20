@@ -1,163 +1,251 @@
-// RAZ STORE — serveur sans dépendance (Node >= 20)
+// RAZ STORE — serveur Node >= 22.13, sans dépendance externe (SQLite intégré).
 'use strict';
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { DatabaseSync } = require('node:sqlite');
 
-const PORT = process.env.PORT || 3000;
-const DATA = path.join(__dirname, 'data');
-const FILES = path.join(DATA, 'files');
-const DB = path.join(DATA, 'db.json');
-const KEYS = path.join(DATA, 'signing-key.pem');
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD; // obligatoire pour publier
-const VT_KEY = process.env.VIRUSTOTAL_API_KEY;     // optionnel : scan antivirus
-const MAX_SIZE = 500 * 1024 * 1024;
-const ALLOWED_EXT = ['.apk', '.aab', '.exe', '.msi', '.dmg', '.pkg', '.zip', '.appimage', '.deb'];
-const SALT = process.env.IP_SALT || crypto.randomBytes(16).toString('hex');
+const PORT = +process.env.PORT || 3000;
+const DATA = process.env.DATA_DIR || path.join(__dirname, 'data');
+const PUBLIC = path.join(__dirname, 'public');
+const VT_KEY = process.env.VIRUSTOTAL_API_KEY || '';
+const MAX_APP = 300 * 1024 * 1024;
+const MAX_ICON = 1024 * 1024;
+const SECURE_COOKIE = process.env.NODE_ENV === 'production';
+if (!process.env.ADMIN_PASSWORD || process.env.ADMIN_PASSWORD.length < 12) {
+  console.error('ADMIN_PASSWORD manquant ou trop court (12 caractères minimum).'); process.exit(1);
+}
+for (const d of ['files', 'icons']) fs.mkdirSync(path.join(DATA, d), { recursive: true });
 
-fs.mkdirSync(FILES, { recursive: true });
+// ---------- Base de données ----------
+const db = new DatabaseSync(path.join(DATA, 'store.db'));
+db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
+CREATE TABLE IF NOT EXISTS apps(id TEXT PRIMARY KEY, name TEXT NOT NULL, tagline TEXT, description TEXT, category TEXT,
+  version TEXT, platform TEXT, filename TEXT, size INTEGER, sha256 TEXT, signature TEXT, icon TEXT,
+  scan_status TEXT, scan_detail TEXT, downloads INTEGER DEFAULT 0, created_at TEXT, updated_at TEXT);
+CREATE TABLE IF NOT EXISTS reviews(app_id TEXT REFERENCES apps(id) ON DELETE CASCADE, voter TEXT, stars INTEGER CHECK(stars BETWEEN 1 AND 5),
+  comment TEXT, created_at TEXT, PRIMARY KEY(app_id, voter));`);
 
-// --- Base JSON (écriture atomique) ---
-let db = fs.existsSync(DB) ? JSON.parse(fs.readFileSync(DB, 'utf8')) : { apps: [], ratings: {} };
-const save = () => { fs.writeFileSync(DB + '.tmp', JSON.stringify(db, null, 2)); fs.renameSync(DB + '.tmp', DB); };
-
-// --- Clé de signature Ed25519 : chaque fichier publié est signé ---
-if (!fs.existsSync(KEYS)) {
+// ---------- Secrets persistants (clé de signature + sel) ----------
+const keyFile = path.join(DATA, 'signing-key.pem');
+if (!fs.existsSync(keyFile)) {
   const { privateKey } = crypto.generateKeyPairSync('ed25519');
-  fs.writeFileSync(KEYS, privateKey.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600 });
+  fs.writeFileSync(keyFile, privateKey.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600 });
 }
-const privateKey = crypto.createPrivateKey(fs.readFileSync(KEYS));
-const publicKeyPem = crypto.createPublicKey(privateKey).export({ type: 'spki', format: 'pem' });
+const signKey = crypto.createPrivateKey(fs.readFileSync(keyFile));
+const publicKeyPem = crypto.createPublicKey(signKey).export({ type: 'spki', format: 'pem' });
+const saltFile = path.join(DATA, 'salt');
+if (!fs.existsSync(saltFile)) fs.writeFileSync(saltFile, crypto.randomBytes(32).toString('hex'), { mode: 0o600 });
+const SALT = fs.readFileSync(saltFile, 'utf8');
+const ADMIN_HASH = crypto.scryptSync(process.env.ADMIN_PASSWORD, SALT, 64);
 
-// --- Sessions admin + limitation de débit ---
-const sessions = new Map(); // token -> expiration
-const hits = new Map();
-function rateLimit(ip, key, max, windowMs) {
-  const k = key + ip, now = Date.now(), h = (hits.get(k) || []).filter(t => now - t < windowMs);
-  h.push(now); hits.set(k, h); return h.length > max;
-}
-const ipHash = ip => crypto.createHmac('sha256', SALT).update(ip).digest('hex');
-const isAdmin = req => { const t = (req.headers.authorization || '').replace('Bearer ', ''); const e = sessions.get(t); return e && e > Date.now(); };
-const safeEq = (a, b) => { const x = crypto.createHash('sha256').update(a).digest(), y = crypto.createHash('sha256').update(b).digest(); return crypto.timingSafeEqual(x, y); };
-
-const SEC_HEADERS = {
-  'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self'; style-src-attr 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
-  'X-Content-Type-Options': 'nosniff',
-  'X-Frame-Options': 'DENY',
-  'Referrer-Policy': 'no-referrer',
-  'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
-  'Strict-Transport-Security': 'max-age=63072000; includeSubDomains',
-  'Cross-Origin-Opener-Policy': 'same-origin',
+// ---------- Vérification du vrai type de fichier (octets magiques) ----------
+const startsWith = (b, sig) => b.subarray(0, sig.length).equals(Buffer.from(sig));
+const FORMATS = {
+  '.apk': b => startsWith(b, [0x50, 0x4b, 3, 4]), '.aab': b => startsWith(b, [0x50, 0x4b, 3, 4]), '.zip': b => startsWith(b, [0x50, 0x4b, 3, 4]),
+  '.exe': b => startsWith(b, [0x4d, 0x5a]), '.msi': b => startsWith(b, [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]),
+  '.dmg': b => b.length > 512 && b.subarray(b.length - 512, b.length - 508).toString() === 'koly',
+  '.pkg': b => startsWith(b, [0x78, 0x61, 0x72, 0x21]), '.deb': b => b.subarray(0, 7).toString() === '!<arch>',
+  '.appimage': b => startsWith(b, [0x7f, 0x45, 0x4c, 0x46]),
 };
-function send(res, code, body, type = 'application/json; charset=utf-8', extra = {}) {
-  res.writeHead(code, { ...SEC_HEADERS, 'Content-Type': type, ...extra });
-  res.end(type.startsWith('application/json') ? JSON.stringify(body) : body);
-}
-function readBody(req, limit) {
-  return new Promise((ok, ko) => {
-    const chunks = []; let size = 0;
-    req.on('data', c => { size += c.length; if (size > limit) { ko(new Error('too_large')); req.destroy(); } else chunks.push(c); });
-    req.on('end', () => ok(Buffer.concat(chunks))); req.on('error', ko);
-  });
-}
-const clean = (s, n) => String(s || '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, n);
-const publicApp = a => {
-  const r = db.ratings[a.id] || {}; const v = Object.values(r);
-  return { ...a, file: undefined, rating: v.length ? +(v.reduce((x, y) => x + y, 0) / v.length).toFixed(1) : null, votes: v.length };
-};
+const PLATFORM = { '.apk': 'Android', '.aab': 'Android', '.exe': 'Windows', '.msi': 'Windows', '.dmg': 'macOS', '.pkg': 'macOS', '.deb': 'Linux', '.appimage': 'Linux', '.zip': 'Multi' };
+const ICONS = { '.png': b => startsWith(b, [0x89, 0x50, 0x4e, 0x47]), '.jpg': b => startsWith(b, [0xff, 0xd8, 0xff]),
+  '.webp': b => b.subarray(0, 4).toString() === 'RIFF' && b.subarray(8, 12).toString() === 'WEBP' };
+const ICON_MIME = { '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp' };
 
-// --- Scan VirusTotal (si clé fournie) ---
-async function vtLookup(sha256) {
-  if (!VT_KEY) return { status: 'non_configuré' };
+// ---------- VirusTotal ----------
+async function scan(sha256, buf) {
+  if (!VT_KEY) return { status: 'unconfigured' };
+  const h = { 'x-apikey': VT_KEY };
   try {
-    const r = await fetch(`https://www.virustotal.com/api/v3/files/${sha256}`, { headers: { 'x-apikey': VT_KEY } });
-    if (r.status === 404) return { status: 'inconnu', note: 'Fichier jamais soumis à VirusTotal' };
+    let r = await fetch(`https://www.virustotal.com/api/v3/files/${sha256}`, { headers: h });
+    if (r.status === 404 && buf && buf.length <= 32 * 1024 * 1024) { // fichier inconnu : on le soumet
+      const fd = new FormData(); fd.append('file', new Blob([buf]), 'upload');
+      await fetch('https://www.virustotal.com/api/v3/files', { method: 'POST', headers: h, body: fd });
+      return { status: 'pending' };
+    }
+    if (r.status === 404) return { status: 'pending' };
     const s = (await r.json()).data.attributes.last_analysis_stats;
-    return { status: s.malicious + s.suspicious === 0 ? 'propre' : 'alerte', malicious: s.malicious, suspicious: s.suspicious, engines: s.harmless + s.undetected + s.malicious + s.suspicious, link: `https://www.virustotal.com/gui/file/${sha256}` };
-  } catch { return { status: 'erreur' }; }
+    const total = s.harmless + s.undetected + s.malicious + s.suspicious;
+    return { status: s.malicious + s.suspicious ? 'flagged' : 'clean', malicious: s.malicious, suspicious: s.suspicious, total };
+  } catch { return { status: 'error' }; }
 }
 
-const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
+// ---------- Utilitaires HTTP ----------
+const HEADERS = {
+  'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; manifest-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+  'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'strict-origin-when-cross-origin',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), interest-cohort=()', 'Cross-Origin-Opener-Policy': 'same-origin',
+  'Cross-Origin-Resource-Policy': 'same-origin', 'Strict-Transport-Security': 'max-age=63072000; includeSubDomains',
+};
+const json = (res, code, body, extra = {}) => { res.writeHead(code, { ...HEADERS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...extra }); res.end(JSON.stringify(body)); };
+const clean = (v, n) => String(v ?? '').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').trim().slice(0, n);
+const ipOf = req => (process.env.TRUST_PROXY ? String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() : '') || req.socket.remoteAddress || '';
+const voterId = req => crypto.createHmac('sha256', SALT).update(ipOf(req)).digest('hex').slice(0, 32);
+
+const buckets = new Map();
+function limited(req, name, max, ms) {
+  const k = name + ipOf(req), now = Date.now(), list = (buckets.get(k) || []).filter(t => now - t < ms);
+  list.push(now); buckets.set(k, list); return list.length > max;
+}
+setInterval(() => { const now = Date.now(); for (const [k, v] of buckets) if (now - v[v.length - 1] > 3600e3) buckets.delete(k); }, 600e3).unref();
+
+const sessions = new Map();
+const cookie = req => Object.fromEntries(String(req.headers.cookie || '').split(';').map(c => c.trim().split('=')).filter(p => p[1]));
+const isAdmin = req => { const s = sessions.get(cookie(req).sid); return !!s && s > Date.now(); };
+
+async function readBody(req, limit) {
+  const chunks = []; let size = 0;
+  for await (const c of req) { size += c.length; if (size > limit) throw Object.assign(new Error('Fichier trop volumineux'), { code: 413 }); chunks.push(c); }
+  return Buffer.concat(chunks);
+}
+async function readJson(req) { try { return JSON.parse((await readBody(req, 4096)).toString() || '{}'); } catch { return {}; } }
+
+const rowToApp = a => {
+  const r = db.prepare('SELECT ROUND(AVG(stars),1) avg, COUNT(*) n FROM reviews WHERE app_id=?').get(a.id);
+  return { id: a.id, name: a.name, tagline: a.tagline, description: a.description, category: a.category, version: a.version,
+    platform: a.platform, filename: a.filename, size: a.size, sha256: a.sha256, signature: a.signature, hasIcon: !!a.icon,
+    scan: { status: a.scan_status, ...JSON.parse(a.scan_detail || '{}') }, downloads: a.downloads,
+    rating: r.avg, votes: r.n, createdAt: a.created_at, updatedAt: a.updated_at };
+};
+const getApp = id => /^[a-f0-9]{12}$/.test(id) ? db.prepare('SELECT * FROM apps WHERE id=?').get(id) : undefined;
+
+// ---------- Routes ----------
+const routes = [];
+const on = (method, pattern, fn) => routes.push({ method, re: new RegExp('^' + pattern.replace(/:\w+/g, '([^/]+)') + '$'), fn });
+
+on('GET', '/api/apps', (req, res) => json(res, 200, db.prepare('SELECT * FROM apps ORDER BY updated_at DESC').all().map(rowToApp)));
+on('GET', '/api/apps/:id', (req, res, id) => {
+  const a = getApp(id); if (!a) return json(res, 404, { error: 'App introuvable' });
+  const reviews = db.prepare("SELECT stars, comment, created_at createdAt FROM reviews WHERE app_id=? AND comment<>'' ORDER BY created_at DESC LIMIT 30").all(id);
+  const mine = db.prepare('SELECT stars, comment FROM reviews WHERE app_id=? AND voter=?').get(id, voterId(req));
+  json(res, 200, { ...rowToApp(a), reviews, mine: mine || null });
+});
+on('POST', '/api/apps/:id/reviews', async (req, res, id) => {
+  if (limited(req, 'review', 6, 60e3)) return json(res, 429, { error: 'Trop d’avis, réessaie dans une minute' });
+  if (!getApp(id)) return json(res, 404, { error: 'App introuvable' });
+  const { stars, comment } = await readJson(req);
+  if (!Number.isInteger(stars) || stars < 1 || stars > 5) return json(res, 400, { error: 'Choisis une note de 1 à 5' });
+  db.prepare(`INSERT INTO reviews(app_id,voter,stars,comment,created_at) VALUES(?,?,?,?,?)
+    ON CONFLICT(app_id,voter) DO UPDATE SET stars=excluded.stars, comment=excluded.comment, created_at=excluded.created_at`)
+    .run(id, voterId(req), stars, clean(comment, 500), new Date().toISOString());
+  json(res, 200, { ok: true });
+});
+on('GET', '/icon/:id', (req, res, id) => {
+  const a = getApp(id); if (!a?.icon) { res.writeHead(404, HEADERS); return res.end(); }
+  res.writeHead(200, { ...HEADERS, 'Content-Type': ICON_MIME[path.extname(a.icon)], 'Cache-Control': 'public, max-age=86400' });
+  fs.createReadStream(path.join(DATA, 'icons', a.icon)).pipe(res);
+});
+on('GET', '/download/:id', (req, res, id) => {
+  const a = getApp(id); if (!a) return json(res, 404, { error: 'App introuvable' });
+  if (a.scan_status === 'flagged') return json(res, 451, { error: 'Téléchargement bloqué : un antivirus a signalé ce fichier' });
+  if (limited(req, 'dl', 30, 3600e3)) return json(res, 429, { error: 'Trop de téléchargements' });
+  db.prepare('UPDATE apps SET downloads=downloads+1 WHERE id=?').run(id);
+  res.writeHead(200, { ...HEADERS, 'Content-Type': 'application/octet-stream', 'Content-Length': a.size, 'Cache-Control': 'no-store',
+    'Content-Disposition': `attachment; filename="${a.filename}"`, 'Digest': 'sha-256=' + Buffer.from(a.sha256, 'hex').toString('base64') });
+  fs.createReadStream(path.join(DATA, 'files', a.id + path.extname(a.filename))).pipe(res);
+});
+on('GET', '/api/public-key', (req, res) => { res.writeHead(200, { ...HEADERS, 'Content-Type': 'text/plain; charset=utf-8' }); res.end(publicKeyPem); });
+
+// --- Admin ---
+on('GET', '/api/me', (req, res) => json(res, 200, { admin: isAdmin(req) }));
+on('POST', '/api/login', async (req, res) => {
+  if (limited(req, 'login', 5, 15 * 60e3)) return json(res, 429, { error: 'Trop de tentatives. Réessaie dans 15 minutes.' });
+  const { password } = await readJson(req);
+  const ok = typeof password === 'string' && crypto.timingSafeEqual(crypto.scryptSync(password, SALT, 64), ADMIN_HASH);
+  if (!ok) return json(res, 401, { error: 'Mot de passe incorrect' });
+  const sid = crypto.randomBytes(32).toString('base64url'); sessions.set(sid, Date.now() + 4 * 3600e3);
+  json(res, 200, { ok: true }, { 'Set-Cookie': `sid=${sid}; HttpOnly; SameSite=Strict; Path=/; Max-Age=14400${SECURE_COOKIE ? '; Secure' : ''}` });
+});
+on('POST', '/api/logout', (req, res) => { sessions.delete(cookie(req).sid); json(res, 200, { ok: true }, { 'Set-Cookie': 'sid=; Path=/; Max-Age=0' }); });
+
+on('POST', '/api/admin/apps', async (req, res) => {
+  const ctype = String(req.headers['content-type'] || '');
+  if (!ctype.startsWith('multipart/form-data')) return json(res, 400, { error: 'Formulaire invalide' });
+  const body = await readBody(req, MAX_APP + MAX_ICON + 65536);
+  const form = await new Response(body, { headers: { 'content-type': ctype } }).formData();
+  const file = form.get('file'), icon = form.get('icon');
+  const existing = form.get('id') ? getApp(String(form.get('id'))) : null;   // mise à jour d'une app existante
+  if (form.get('id') && !existing) return json(res, 404, { error: 'App introuvable' });
+  if (!existing && !(file instanceof Blob && file.size)) return json(res, 400, { error: 'Ajoute le fichier de l’app' });
+
+  const id = existing?.id || crypto.randomBytes(6).toString('hex');
+  const now = new Date().toISOString();
+  const rec = existing ? { ...existing } : { id, downloads: 0, created_at: now };
+  Object.assign(rec, {
+    name: clean(form.get('name'), 50) || rec.name, tagline: clean(form.get('tagline'), 90), description: clean(form.get('description'), 3000),
+    category: clean(form.get('category'), 30) || 'Outil', version: clean(form.get('version'), 20) || '1.0', updated_at: now,
+  });
+  if (!rec.name) return json(res, 400, { error: 'Donne un nom à l’app' });
+
+  if (file instanceof Blob && file.size) {
+    const filename = clean(path.basename(file.name), 100).replace(/[^\w.\-]/g, '_');
+    const ext = path.extname(filename).toLowerCase(), buf = Buffer.from(await file.arrayBuffer());
+    if (!FORMATS[ext]) return json(res, 400, { error: 'Format refusé. Acceptés : ' + Object.keys(FORMATS).join(' ') });
+    if (!FORMATS[ext](buf)) return json(res, 400, { error: 'Le contenu du fichier ne correspond pas à son extension' });
+    const sha256 = crypto.createHash('sha256').update(buf).digest('hex');
+    if (existing) fs.rmSync(path.join(DATA, 'files', id + path.extname(existing.filename)), { force: true });
+    fs.writeFileSync(path.join(DATA, 'files', id + ext), buf, { mode: 0o440 });
+    const s = await scan(sha256, buf);
+    Object.assign(rec, { filename, size: buf.length, sha256, platform: PLATFORM[ext],
+      signature: crypto.sign(null, Buffer.from(sha256), signKey).toString('base64'),
+      scan_status: s.status, scan_detail: JSON.stringify(s) });
+  }
+  if (icon instanceof Blob && icon.size) {
+    const ext = path.extname(String(icon.name)).toLowerCase().replace('.jpeg', '.jpg'), buf = Buffer.from(await icon.arrayBuffer());
+    if (!ICONS[ext] || !ICONS[ext](buf) || buf.length > MAX_ICON) return json(res, 400, { error: 'Icône : PNG, JPG ou WebP de 1 Mo maximum' });
+    if (rec.icon) fs.rmSync(path.join(DATA, 'icons', rec.icon), { force: true });
+    rec.icon = id + ext; fs.writeFileSync(path.join(DATA, 'icons', rec.icon), buf);
+  }
+  db.prepare(`INSERT OR REPLACE INTO apps(id,name,tagline,description,category,version,platform,filename,size,sha256,signature,icon,scan_status,scan_detail,downloads,created_at,updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(rec.id, rec.name, rec.tagline, rec.description, rec.category, rec.version, rec.platform,
+    rec.filename, rec.size, rec.sha256, rec.signature, rec.icon || null, rec.scan_status, rec.scan_detail, rec.downloads, rec.created_at, rec.updated_at);
+  json(res, existing ? 200 : 201, rowToApp(getApp(id)));
+});
+on('DELETE', '/api/admin/apps/:id', (req, res, id) => {
+  const a = getApp(id); if (!a) return json(res, 404, { error: 'App introuvable' });
+  fs.rmSync(path.join(DATA, 'files', id + path.extname(a.filename)), { force: true });
+  if (a.icon) fs.rmSync(path.join(DATA, 'icons', a.icon), { force: true });
+  db.prepare('DELETE FROM apps WHERE id=?').run(id); json(res, 200, { ok: true });
+});
+on('POST', '/api/admin/apps/:id/rescan', async (req, res, id) => {
+  const a = getApp(id); if (!a) return json(res, 404, { error: 'App introuvable' });
+  const s = await scan(a.sha256);
+  db.prepare('UPDATE apps SET scan_status=?, scan_detail=? WHERE id=?').run(s.status, JSON.stringify(s), id);
+  json(res, 200, rowToApp(getApp(id)));
+});
+
+// ---------- Statique ----------
+const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
+function serveStatic(req, res, p) {
+  const rel = p === '/' || /^\/app\/[a-f0-9]{12}$/.test(p) ? 'index.html' : p === '/admin' ? 'admin.html' : p.slice(1);
+  const fp = path.join(PUBLIC, path.normalize(rel));
+  if (!fp.startsWith(PUBLIC + path.sep) || !fs.existsSync(fp) || !fs.statSync(fp).isFile()) {
+    res.writeHead(404, { ...HEADERS, 'Content-Type': 'text/plain' }); return res.end('Introuvable');
+  }
+  res.writeHead(200, { ...HEADERS, 'Content-Type': MIME[path.extname(fp)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+  fs.createReadStream(fp).pipe(res);
+}
 
 http.createServer(async (req, res) => {
-  const ip = req.socket.remoteAddress || '';
-  const url = new URL(req.url, 'http://x');
-  const p = url.pathname;
   try {
-    if (rateLimit(ip, 'all', 300, 60e3)) return send(res, 429, { error: 'Trop de requêtes' });
-
-    if (p === '/api/apps' && req.method === 'GET') return send(res, 200, db.apps.map(publicApp));
-    if (p === '/api/public-key') return send(res, 200, publicKeyPem, 'text/plain; charset=utf-8');
-
-    let m;
-    if ((m = p.match(/^\/api\/apps\/([a-f0-9]{16})$/)) && req.method === 'GET') {
-      const a = db.apps.find(x => x.id === m[1]); return a ? send(res, 200, publicApp(a)) : send(res, 404, { error: 'Introuvable' });
+    if (limited(req, 'all', 400, 60e3)) return json(res, 429, { error: 'Trop de requêtes' });
+    const { pathname } = new URL(req.url, 'http://localhost');
+    // Anti-CSRF : toute écriture doit venir de ce site.
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      const origin = req.headers.origin;
+      if (origin && new URL(origin).host !== req.headers.host) return json(res, 403, { error: 'Origine refusée' });
+      if (pathname.startsWith('/api/admin/') && !isAdmin(req)) return json(res, 401, { error: 'Connexion requise' });
     }
-    if ((m = p.match(/^\/api\/apps\/([a-f0-9]{16})\/rate$/)) && req.method === 'POST') {
-      if (rateLimit(ip, 'rate', 10, 60e3)) return send(res, 429, { error: 'Trop de votes' });
-      const a = db.apps.find(x => x.id === m[1]); if (!a) return send(res, 404, { error: 'Introuvable' });
-      const { stars } = JSON.parse((await readBody(req, 1024)).toString() || '{}');
-      if (!Number.isInteger(stars) || stars < 1 || stars > 5) return send(res, 400, { error: 'Note 1 à 5' });
-      (db.ratings[a.id] ||= {})[ipHash(ip)] = stars; save();   // 1 vote par visiteur (modifiable)
-      return send(res, 200, publicApp(a));
+    for (const r of routes) {
+      const m = r.method === req.method && pathname.match(r.re);
+      if (m) return await r.fn(req, res, ...m.slice(1).map(decodeURIComponent));
     }
-    if ((m = p.match(/^\/download\/([a-f0-9]{16})$/))) {
-      const a = db.apps.find(x => x.id === m[1]); if (!a) return send(res, 404, { error: 'Introuvable' });
-      if (a.scan?.status === 'alerte') return send(res, 451, { error: 'Téléchargement bloqué : alerte antivirus' });
-      a.downloads = (a.downloads || 0) + 1; save();
-      const fp = path.join(FILES, a.file);
-      res.writeHead(200, { ...SEC_HEADERS, 'Content-Type': 'application/octet-stream', 'Content-Length': a.size,
-        'Content-Disposition': `attachment; filename="${a.filename}"`, 'X-Checksum-SHA256': a.sha256, 'Cache-Control': 'no-store' });
-      return fs.createReadStream(fp).pipe(res);
-    }
-
-    // --- Admin ---
-    if (p === '/api/login' && req.method === 'POST') {
-      if (rateLimit(ip, 'login', 5, 15 * 60e3)) return send(res, 429, { error: 'Trop de tentatives, réessaie dans 15 min' });
-      if (!ADMIN_PASSWORD) return send(res, 503, { error: 'ADMIN_PASSWORD non défini sur le serveur' });
-      const { password } = JSON.parse((await readBody(req, 1024)).toString() || '{}');
-      if (!password || !safeEq(String(password), ADMIN_PASSWORD)) return send(res, 401, { error: 'Mot de passe incorrect' });
-      const t = crypto.randomBytes(32).toString('hex'); sessions.set(t, Date.now() + 2 * 3600e3);
-      return send(res, 200, { token: t });
-    }
-    if (p === '/api/admin/apps' && req.method === 'POST') {
-      if (!isAdmin(req)) return send(res, 401, { error: 'Non autorisé' });
-      const h = k => decodeURIComponent(req.headers['x-' + k] || '');
-      const filename = path.basename(clean(h('filename'), 120)).replace(/[^\w.\-]/g, '_');
-      const ext = path.extname(filename).toLowerCase();
-      if (!ALLOWED_EXT.includes(ext)) return send(res, 400, { error: 'Extension non autorisée : ' + ALLOWED_EXT.join(' ') });
-      const buf = await readBody(req, MAX_SIZE);
-      if (!buf.length) return send(res, 400, { error: 'Fichier vide' });
-      const sha256 = crypto.createHash('sha256').update(buf).digest('hex');
-      const signature = crypto.sign(null, Buffer.from(sha256), privateKey).toString('base64');
-      const id = crypto.randomBytes(8).toString('hex');
-      fs.writeFileSync(path.join(FILES, id + ext), buf, { mode: 0o444 });
-      const app = { id, name: clean(h('name'), 60) || filename, version: clean(h('version'), 20) || '1.0', category: clean(h('category'), 30) || 'App',
-        description: clean(h('description'), 1000), filename, file: id + ext, size: buf.length, sha256, signature,
-        scan: await vtLookup(sha256), downloads: 0, createdAt: new Date().toISOString() };
-      db.apps.unshift(app); save();
-      return send(res, 201, publicApp(app));
-    }
-    if ((m = p.match(/^\/api\/admin\/apps\/([a-f0-9]{16})$/)) && req.method === 'DELETE') {
-      if (!isAdmin(req)) return send(res, 401, { error: 'Non autorisé' });
-      const a = db.apps.find(x => x.id === m[1]); if (!a) return send(res, 404, { error: 'Introuvable' });
-      fs.rmSync(path.join(FILES, a.file), { force: true });
-      db.apps = db.apps.filter(x => x.id !== a.id); delete db.ratings[a.id]; save();
-      return send(res, 200, { ok: true });
-    }
-    if ((m = p.match(/^\/api\/admin\/apps\/([a-f0-9]{16})\/rescan$/)) && req.method === 'POST') {
-      if (!isAdmin(req)) return send(res, 401, { error: 'Non autorisé' });
-      const a = db.apps.find(x => x.id === m[1]); if (!a) return send(res, 404, { error: 'Introuvable' });
-      a.scan = await vtLookup(a.sha256); save(); return send(res, 200, publicApp(a));
-    }
-
-    // --- Fichiers statiques ---
-    const rel = p === '/' ? 'index.html' : p.startsWith('/app/') ? 'index.html' : p === '/admin' ? 'admin.html' : p.slice(1);
-    const fp = path.join(__dirname, 'public', path.normalize(rel));
-    if (!fp.startsWith(path.join(__dirname, 'public')) || !fs.existsSync(fp) || fs.statSync(fp).isDirectory()) return send(res, 404, 'Not found', 'text/plain');
-    send(res, 200, fs.readFileSync(fp), MIME[path.extname(fp)] || 'application/octet-stream');
+    if (req.method === 'GET') return serveStatic(req, res, pathname);
+    json(res, 404, { error: 'Introuvable' });
   } catch (e) {
-    send(res, e.message === 'too_large' ? 413 : 500, { error: e.message === 'too_large' ? 'Fichier trop gros' : 'Erreur serveur' });
+    if (!res.headersSent) json(res, e.code === 413 ? 413 : 500, { error: e.code === 413 ? e.message : 'Erreur serveur' });
+    if (e.code !== 413) console.error(e);
   }
 }).listen(PORT, () => console.log(`RAZ STORE → http://localhost:${PORT}`));
