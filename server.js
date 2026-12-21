@@ -206,6 +206,12 @@ async function scan(sha256, file) {
     return { status: s.malicious + s.suspicious ? 'flagged' : 'clean', malicious: s.malicious, suspicious: s.suspicious, total: s.harmless + s.undetected + s.malicious + s.suspicious };
   } catch { return { status: 'error' }; }
 }
+// Version hébergée sur GitHub : si VirusTotal ne connaît pas le fichier, on le télécharge pour le lui envoyer
+async function scanVersion(v, upload = true) {
+  if (!v.url) return scan(v.sha256, versionFile(v));
+  let s = await scan(v.sha256, null); if (s.status !== 'pending' || !upload) return s;
+  const t = await fetchRelease(v.url, MAX_APP); try { s = await scan(v.sha256, t.fp); } finally { dropTmp(t.fp); } return s;
+}
 async function saveScan(vid, s) {
   const before = await q('SELECT scan_status, app_id, version, platform FROM versions WHERE id=?').get(vid);
   await q('UPDATE versions SET scan_status=?, scan_detail=?, scanned_at=? WHERE id=?').run(s.status, JSON.stringify(s), now(), vid);
@@ -292,8 +298,8 @@ async function maintenance() {
   for (const [k, v] of buckets) if (Date.now() - v[v.length - 1] > 3600e3) buckets.delete(k);
   await goLive(true);
   if (VT_KEY) {
-    const due = await q(`SELECT * FROM versions WHERE scan_status IN ('pending','error') OR scanned_at < ? ORDER BY scanned_at LIMIT 4`).all(new Date(Date.now() - 864e5).toISOString());
-    for (const v of due) await saveScan(v.id, await scan(v.sha256, v.scan_status === 'error' && !v.url ? versionFile(v) : null));
+    const due = await q(`SELECT * FROM versions WHERE scan_status IN ('pending','error','unconfigured') OR scanned_at < ? ORDER BY scanned_at LIMIT 4`).all(new Date(Date.now() - 864e5).toISOString());
+    for (const v of due) await saveScan(v.id, v.url ? await scanVersion(v, v.scan_status !== 'pending').catch(() => ({ status: 'error' })) : await scan(v.sha256, v.scan_status === 'error' ? versionFile(v) : null));
   }
   if (!CLOUD && await setting('last_backup') !== today()) await dailyBackup().catch(e => { console.error('Sauvegarde :', e.message); alertAdmin('Échec de la sauvegarde : ' + e.message); });
 }
@@ -770,7 +776,7 @@ on('DELETE', '/api/admin/versions/:vid', async (req, res, vid) => {
 });
 on('POST', '/api/admin/versions/:vid/rescan', async (req, res, vid) => {
   const v = await getVersion(vid); if (!v) return json(res, 404, { error: 'Version introuvable' });
-  const s = await scan(v.sha256, v.url ? null : versionFile(v)); await saveScan(vid, s); json(res, 200, s);
+  const s = await scanVersion(v); await saveScan(vid, s); json(res, 200, s);
 });
 on('DELETE', '/api/admin/shots/:sid', async (req, res, sid) => {
   const s = isId(sid) && await q('SELECT file FROM shots WHERE id=?').get(sid); if (!s) return json(res, 404, { error: 'Capture introuvable' });
