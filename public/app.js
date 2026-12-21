@@ -323,7 +323,7 @@ async function ledger() {
   v.className = 'verdict ' + (ok ? 'good' : 'bad'); v.innerHTML = (ok ? CHECK : WARN) + ' ' + esc(!ok ? T.ledgerBad : sigs ? T.ledgerOk(chron.length) : T.ledgerChain(chron.length));
 }
 async function offline() {
-  let apps = []; try { apps = (catalog || await api('/api/apps')).filter(a => a.builds.some(b => b.platform !== 'Web')); } catch { /* hors ligne */ }
+  let apps = []; try { apps = (catalog || await api('/api/apps')).filter(a => a.builds.some(b => b.platform !== 'Web')); if (CONFIG.cloud) apps = []; } catch { /* hors ligne */ }
   view.innerHTML = `<section class="intro"><h1>${T.offTitle}</h1><p class="desc mt">${T.offText}</p></section>
     <section class="cols"><div>${apps.length ? `<h2>${T.offPick}</h2><form id="pk" class="list">${apps.map(a => `<label class="line pick"><input type="checkbox" value="${a.id}" checked>${iconHtml(a)}<div><b>${esc(a.name)}</b><br><small>${esc(a.builds.filter(b => b.platform !== 'Web').map(b => `${b.platform} ${b.version} · ${fmtSize(b.size)}`).join(', '))}</small></div></label>`).join('')}
       <p><button class="btn primary">${T.offGo} ↓</button></p></form>` : ''}</div>

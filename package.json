@@ -4,10 +4,11 @@
   "private": true,
   "description": "Store personnel d'applications signées et vérifiées",
   "engines": {
-    "node": ">=22.13"
+    "node": "22.x"
   },
   "scripts": {
     "start": "node --no-warnings server.js",
-    "test": "node --no-warnings --test test/*.test.js"
+    "test": "node --no-warnings --test test/*.test.js",
+    "keys": "node scripts/keys.js"
   }
 }

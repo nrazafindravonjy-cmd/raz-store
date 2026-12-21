@@ -39,3 +39,14 @@ Brouillons et aperçu, canal bêta par lien secret, publication programmée, lie
 Variables : `SMTP_URL` (ex. `smtps://user:pass@smtp.exemple.com`), `MAIL_FROM`, `ADMIN_EMAIL`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `GITHUB_WEBHOOK_SECRET`, `GITHUB_TOKEN` (dépôts privés). Webhook GitHub : `POST /hooks/github`, événement « Releases » ; une prerelease part en bêta.
 
 Logo : « raz » en Bodoni Moda (licence SIL OFL, fichier et licence dans `public/fonts/`).
+
+## Déploiement gratuit : Vercel + Turso + GitHub Releases (sans carte bancaire)
+
+Le serveur passe en **mode cloud** dès que `TURSO_DATABASE_URL` est défini : la base, les icônes, les captures et les apps web vivent dans Turso, tandis que les fichiers d'installation restent dans des **releases GitHub publiques** (le store les télécharge une fois pour les vérifier, les hacher, les signer et les scanner, puis redirige les visiteurs vers GitHub).
+
+1. Créez une base sur turso.tech, puis récupérez son URL (`libsql://…`) et un jeton.
+2. Lancez `npm run keys` et gardez les trois lignes affichées.
+3. Importez ce dépôt dans Vercel, puis ajoutez les variables : `ADMIN_PASSWORD`, `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `SIGNING_KEY`, `STORE_SALT`, `CRON_SECRET`, `PUBLIC_URL` et, en option, `VIRUSTOTAL_API_KEY`, `GITHUB_WEBHOOK_SECRET`, `SMTP_URL`…
+4. Publiez chaque version dans une release d'un dépôt **public**, puis collez le lien du fichier dans l'admin et cliquez sur « Analyser ».
+
+Limites : Vercel Hobby est réservé à un usage non commercial, chaque requête est limitée à 4,5 Mo (les captures partent donc une par une), la tâche planifiée ne tourne qu'une fois par jour (les publications programmées sont aussi déclenchées par les visites) et le pack hors ligne est désactivé. Les fichiers GitHub doivent faire moins de 2 Gio.

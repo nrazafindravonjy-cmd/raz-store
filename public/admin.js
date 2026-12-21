@@ -1,8 +1,8 @@
 'use strict';
 const view = $('#view');
-let tab = 'apps';
+let tab = 'apps', CLOUD = false;
 
-async function start() { const me = await api('/api/me'); me.admin ? shell() : login(); }
+async function start() { const me = await api('/api/me'); CLOUD = !!me.cloud; me.admin ? shell() : login(); }
 
 function login(need2fa) {
   view.innerHTML = `<div class="adm-head"><h1>Connexion</h1></div>
@@ -134,11 +134,11 @@ const FIELDS = cur => `
     <label>Dépôt GitHub (publication auto)<input name="github_repo" maxlength="100" placeholder="moi/mon-app" value="${esc(cur?.githubRepo || '')}"></label></div>
   <label class="inline"><input type="checkbox" name="featured" value="1" ${cur?.featured ? 'checked' : ''}> Mettre à la une sur l'accueil</label>
   <label class="inline"><input type="checkbox" name="draft" value="1" ${cur?.draft ? 'checked' : ''}> Brouillon (visible par vous seul, via « Voir »)</label>
-  <label>Vidéo de démonstration (MP4 ou WebM, 100 Mo max)<input type="file" name="video" accept=".mp4,.webm"></label>
+  ${CLOUD ? `<label>Vidéo de démonstration (lien .mp4/.webm d’une release GitHub)<input name="videoUrl" type="url" maxlength="500" placeholder="https://github.com/moi/app/releases/download/v1/demo.mp4"></label>` : `<label>Vidéo de démonstration (MP4 ou WebM, 100 Mo max)<input type="file" name="video" accept=".mp4,.webm"></label>`}
   <div class="row"><label>Icône (carrée, 1 Mo max)<input type="file" name="icon" accept=".png,.jpg,.jpeg,.webp"></label>
     <label>Captures d'écran (8 max, 3 Mo chacune)<input type="file" name="shots" multiple accept=".png,.jpg,.jpeg,.webp"></label></div>
   <h2 class="mt">${cur ? 'Nouvelle version (facultatif)' : 'Fichier'}</h2>
-  <label>Fichier .apk .exe .msi .dmg .pkg .deb .appimage .zip <small>(un APK pré-remplit le formulaire)</small><input type="file" name="file" accept=".apk,.aab,.exe,.msi,.dmg,.pkg,.deb,.appimage,.zip" ${cur ? '' : 'required'}></label>
+  ${CLOUD ? `<label>Lien du fichier dans une release GitHub (dépôt public) <small>(un APK pré-remplit le formulaire)</small><input name="sourceUrl" type="url" maxlength="500" placeholder="https://github.com/moi/app/releases/download/v1.0.0/app.apk" ${cur ? '' : 'required'}></label><p><button type="button" class="btn ghost" id="inspect">Analyser</button></p>` : `<label>Fichier .apk .exe .msi .dmg .pkg .deb .appimage .zip <small>(un APK pré-remplit le formulaire)</small><input type="file" name="file" accept=".apk,.aab,.exe,.msi,.dmg,.pkg,.deb,.appimage,.zip" ${cur ? '' : 'required'}></label>`}
   <label class="inline"><input type="checkbox" name="webapp" value="1" ${cur?.builds?.some(b => b.platform === 'Web') ? 'checked' : ''}> C'est une app web (zip contenant un index.html)</label>
   <div class="row"><label>Numéro de version<input name="version" maxlength="20" placeholder="1.0.0"></label>
     <label>Canal<select name="channel"><option value="stable">Stable (public)</option><option value="beta">Bêta (lien secret)</option></select></label></div>
@@ -150,7 +150,15 @@ function form(cur) {
   $('#pane').innerHTML = `<form class="form" id="pf">${FIELDS(cur)}<div class="progress" hidden><i></i></div><p class="cta"><button class="btn primary" id="go">${cur ? 'Enregistrer' : 'Publier'}</button></p></form>`;
   // Dépôt d'un APK : envoi immédiat, puis nom, version et icône détectés pré-remplis
   let pre = null; const f0 = $('#pf');
-  f0.file.onchange = async () => {
+  const fill = (r, extra) => { const d = r.detected || {};
+      if (d.version && !f0.version.value) f0.version.value = d.version;
+      if (d.name && !f0.name.value) f0.name.value = d.name;
+      if (d.icon && !cur?.hasIcon) f0.iconData.value = d.icon;
+      toast((extra || 'Fichier analysé') + (d.package ? ' : ' + d.package : '')); };
+  if (CLOUD) { $('#inspect').onclick = async () => { const b = $('#inspect'); b.disabled = true; b.textContent = 'Analyse…';
+    try { fill(await api('/api/admin/inspect', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url: f0.sourceUrl.value }) })); }
+    catch (err) { toast(err.message); } b.disabled = false; b.textContent = 'Analyser'; }; }
+  else f0.file.onchange = async () => {
     const file = f0.file.files[0]; pre = null; if (!file || !/\.apk$/i.test(file.name)) return;
     try {
       const r = await upload(file, $('#pf .progress')); pre = { ...r, file };
@@ -169,7 +177,9 @@ function form(cur) {
     if (fd.get('publishAt')) fd.set('publishAt', new Date(fd.get('publishAt')).toISOString()); else fd.delete('publishAt');
     if (!fd.get('iconData') || fd.get('icon')?.size) fd.delete('iconData');
     if (!fd.get('icon')?.size) fd.delete('icon');
-    if (!fd.getAll('shots').some(f => f.size)) fd.delete('shots');
+    const shots = fd.getAll('shots').filter(f => f.size); fd.delete('shots');
+    if (!CLOUD) shots.forEach(s => fd.append('shots', s));
+    for (const k of ['sourceUrl', 'videoUrl']) if (fd.has(k) && !fd.get(k)) fd.delete(k);
     const go = $('#go'); go.disabled = true;
     try {
       if (file?.size) { // le gros fichier part seul, en flux, avec une barre de progression
@@ -179,7 +189,10 @@ function form(cur) {
       }
       if (video?.size) { go.textContent = 'Envoi de la vidéo…'; const { token } = await upload(video, $('#pf .progress'), 'video'); fd.append('videoUpload', token); fd.append('videoName', video.name); }
       go.textContent = 'Vérification et signature…';
-      await api('/api/admin/apps', { method: 'POST', body: fd }); toast(cur ? 'App mise à jour' : 'App publiée'); cur ? edit(cur.id) : (tab = 'apps', reload()); }
+      const saved = await api('/api/admin/apps', { method: 'POST', body: fd });
+      if (CLOUD) for (const [i, s] of shots.entries()) { // 4 Mo max par requête sur Vercel : une capture à la fois
+        go.textContent = `Capture ${i + 1}/${shots.length}…`; const one = new FormData(); one.append('id', saved.id); one.append('name', saved.name); one.append('shots', s);
+        await api('/api/admin/apps', { method: 'POST', body: one }); } toast(cur ? 'App mise à jour' : 'App publiée'); cur ? edit(cur.id) : (tab = 'apps', reload()); }
     catch (err) { toast(err.message); go.disabled = false; go.textContent = cur ? 'Enregistrer' : 'Publier'; }
   };
 }
