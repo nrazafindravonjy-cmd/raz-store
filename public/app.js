@@ -150,13 +150,6 @@ async function detail(id) {
           <div class="check">${CHECK}<div>${T.signed}<small>${T.signedD}</small></div></div>
           ${best.cert ? `<div class="check">${CHECK}<div>${T.cert}<small>SHA-256 ${fmtCert(best.cert)}</small></div></div>` : ''}
         </div>
-        ${best.platform !== 'Web' ? `<div class="panel"><h2>${T.verify}</h2>
-          <label class="drop" id="drop"><input type="file" hidden><b>${T.drop}</b><small>${T.dropHint}</small></label>
-          <p class="verdict" id="verdict" role="status"></p>
-          <small class="muted">${T.sha}</small><div class="hash">${best.sha256}</div>
-          <p class="note">${T.orCmd}</p><div class="hash">${myPlatform === 'Windows' ? 'certutil -hashfile ' : 'shasum -a 256 '}${esc(best.filename)}</div>
-          <button class="btn ghost" id="copyHash">${T.copyHash}</button>
-        </div>` : ''}
       </aside>` : ''}
     </section>
     ${best && best.scan.status !== 'flagged' ? `<div class="sticky">${dlButton(best, a.id)}</div>` : ''}`;
