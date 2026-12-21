@@ -894,6 +894,11 @@ async function serveStatic(req, res, p) {
 }
 
 async function handler(req, res) {
+  // Adresse *.vercel.app : redirection permanente vers le domaine public (sauf la tâche planifiée)
+  const h0 = String(req.headers.host || '').toLowerCase();
+  if (PUBLIC_URL && h0.endsWith('.vercel.app') && !req.url.startsWith('/api/cron') && h0 !== new URL(PUBLIC_URL).host) {
+    res.writeHead(308, { Location: PUBLIC_URL + req.url }); return res.end();
+  }
   try {
     await init();
     if (await limited(req, 'all', 600, 60e3)) return json(res, 429, { error: 'Trop de requêtes' });
