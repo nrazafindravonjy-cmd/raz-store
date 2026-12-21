@@ -107,6 +107,8 @@ const init = () => ready ||= (async () => {
   // Anciennes images (v4 et avant) : copiées du disque vers la base
   if (!CLOUD) for (const [dir, rows] of [['icons', await db.all('SELECT icon f FROM apps WHERE icon IS NOT NULL')], ['shots', await db.all('SELECT file f FROM shots')]])
     for (const { f } of rows) { const fp = path.join(DATA, dir, f); if (fs.existsSync(fp)) { await putBlob(`${dir}/${f}`, fs.readFileSync(fp)); fs.rmSync(fp); } }
+  // Ma note personnelle (5 étoiles) sur les apps déjà publiées, une seule fois
+  if (!await setting('owner_reviews')) { await db.run("INSERT OR IGNORE INTO reviews(app_id,voter,stars,comment,approved,created_at) SELECT id,'owner',5,'',1,created_at FROM apps"); await setSetting('owner_reviews', '1'); }
   if (!await setting('vapid')) await setSetting('vapid', JSON.stringify(push.generateVapid()));
   VAPID = JSON.parse(await setting('vapid'));
 })();
@@ -721,6 +723,12 @@ on('POST', '/api/admin/apps', async (req, res) => {
     if (!VIDEOS[ext] || !VIDEOS[ext](readHead(vt.fp, 16))) { dropTmp(vt.fp); return json(res, 400, { error: 'Vidéo : MP4 ou WebM uniquement' }); }
     video = { vt, ext };
   }
+  // Captures envoyées une par une (mode cloud) : on n'ajoute que l'image, sans toucher au reste de la fiche
+  if (existing && f('shotsOnly') === '1') {
+    for (const [i, img] of shotImgs.entries()) { const sid = newId(); await putBlob(`shots/${sid}${img.ext}`, img.buf);
+      await q('INSERT INTO shots(id,app_id,file,pos) VALUES(?,?,?,?)').run(sid, id, sid + img.ext, count + i); }
+    return json(res, 200, await pubApp(await getApp(id), { full: true, admin: true }));
+  }
   // 2. Écrire
   const draft = f('draft') === '1' ? 1 : 0, featured = f('featured') === '1' ? 1 : 0, stamp = now();
   const fields = [name, clean(f('tagline'), 90), clean(f('description'), 4000), clean(f('category'), 30) || 'Outil', slug, repo || null, draft, featured];
@@ -728,6 +736,7 @@ on('POST', '/api/admin/apps', async (req, res) => {
   if (existing) await q('UPDATE apps SET name=?, tagline=?, description=?, category=?, slug=?, github_repo=?, draft=?, featured=?, updated_at=? WHERE id=?').run(...fields, stamp, id);
   else await q('INSERT INTO apps(id,name,tagline,description,category,slug,github_repo,draft,featured,beta_token,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
     .run(id, ...fields, crypto.randomBytes(12).toString('base64url'), stamp, stamp);
+  if (!existing) await q("INSERT OR IGNORE INTO reviews(app_id,voter,stars,comment,approved,created_at) VALUES(?,'owner',5,'',1,?)").run(id, stamp); // ma note de départ
   if (iconImg) {
     if (existing?.icon) await q('DELETE FROM blobs WHERE k=?').run('icons/' + existing.icon);
     const file = id + '-' + newId() + iconImg.ext; // nom neuf : l'ancienne icône ne reste pas en cache

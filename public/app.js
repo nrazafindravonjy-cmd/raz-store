@@ -13,22 +13,21 @@ function chrome() {
 const fresh = a => Date.now() - new Date(a.updatedAt) < 7 * 864e5 && new Date(a.updatedAt) - new Date(a.createdAt) > 3600e3;
 const card = a => `<a class="item" href="/app/${a.id}">${iconHtml(a)}
   <div><h3>${esc(a.name)}${fresh(a) ? ` <span class="pill">${T.updatedBadge}</span>` : ''}</h3><p>${esc(a.tagline || a.category)}</p></div>
-  <div class="mini">${a.rating ? `<span class="star">★ ${fmtRating(a.rating)}</span>` : ''}<span>${esc(a.builds.map(b => b.platform).join(' · '))}</span><span>${fmtNum(a.downloads)} ↓</span></div></a>`;
+  <div class="mini">${a.rating ? `<span class="star">★ ${fmtRating(a.rating)}</span>` : ''}<span>${esc(a.builds.map(b => b.platform).join(' · '))}</span></div></a>`;
 const skeleton = n => `<section class="gallery">${'<div class="item sk"><div class="icon"></div><i></i><i></i></div>'.repeat(n)}</section>`;
 
 async function home() {
   document.title = 'RAZ Store';
-  if (!catalog) view.innerHTML = `<section class="intro"><h1>${T.heroA}<br><span>${T.heroB}</span></h1></section>${skeleton(8)}`;
+  if (!catalog) view.innerHTML = `<section class="intro"><h1>${T.heroA}</h1></section>${skeleton(8)}`;
   const apps = catalog = await api('/api/apps');
   const cats = [...new Set(apps.map(a => a.category))];
-  const dl = apps.reduce((n, a) => n + a.downloads, 0), star = apps.find(a => a.featured);
+  const star = apps.find(a => a.featured);
   const row = (title, list) => `<section class="row-h"><h2>${title}</h2><div class="strip">${list.map(card).join('')}</div></section>`;
   view.innerHTML = `
     <section class="intro">
-      <h1>${T.heroA}<br><span>${T.heroB}</span></h1>
-      <ul class="facts"><li>${T.factApps(apps.length)}</li><li>${T.factDl(dl)}</li><li>${T.factSigned}</li><li>${T.factScan}</li><li>${T.factTracker}</li></ul>
+      <h1>${T.heroA}</h1>
     </section>
-    ${star ? `<a class="hero" href="/app/${star.id}">${iconHtml(star)}<div><small>${T.featured}</small><h2>${esc(star.name)}</h2><p>${esc(star.tagline || '')}</p><span class="btn primary">${T.see} →</span></div></a>` : ''}
+    ${star ? `<a class="hero" href="/app/${star.id}">${iconHtml(star)}<div><small>${T.featured}</small><h2>${esc(star.name)}</h2><p>${esc(star.tagline || '')}</p><span class="btn primary">${T.see}</span></div></a>` : ''}
     ${apps.length >= 4 ? row(T.newest, [...apps].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 6)) + row(T.popular, [...apps].sort((a, b) => b.downloads - a.downloads).slice(0, 6)) : ''}
     <div class="tools">
       <div class="chips" role="group" aria-label="${T.categories}"><button class="chip" aria-pressed="true" data-c="">${T.all}</button>${cats.map(c => `<button class="chip" aria-pressed="false" data-c="${esc(c)}">${esc(c)}</button>`).join('')}</div>
@@ -61,8 +60,8 @@ function scanLine(s = {}) {
 }
 const linkFor = (b, appId) => b.platform === 'Web' ? `href="/play/${appId}/" target="_blank" rel="noopener"` : `href="/download/${b.id}" download`;
 const dlButton = (b, appId, cls = '') => b.scan.status === 'flagged' ? `<span class="blocked">${T.blocked}</span>`
-  : `<a class="btn primary ${cls}" ${linkFor(b, appId)}>${b.platform === 'Web' ? T.openWeb + ' <span aria-hidden="true">↗</span>'
-    : (b.platform === 'Autre' ? T.download : T.downloadFor(esc(b.platform))) + ' <span aria-hidden="true">↓</span>'}</a>`;
+  : `<a class="btn primary ${cls}" ${linkFor(b, appId)}>${b.platform === 'Web' ? T.openWeb
+    : (b.platform === 'Autre' ? T.download : T.downloadFor(esc(b.platform)))}</a>`;
 
 async function sha256Hex(file) {
   const buf = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
@@ -115,7 +114,7 @@ async function detail(id) {
     <section class="head">${iconHtml(a)}
       <div><h1>${esc(a.name)}</h1><p class="tag">${esc(a.tagline || a.category)}</p>
         <div class="cta" id="cta">${best ? dlButton(best, a.id) : `<span class="muted">${T.soonAvail}</span>`}
-          <button class="btn ghost" id="share">${T.share}</button>${pushOk || CONFIG.email ? `<button class="btn ghost" id="follow">🔔 ${T.follow}</button>` : ''}<button class="btn ghost" id="report">${T.report}</button></div>
+          <button class="btn ghost" id="share">${T.share}</button>${pushOk || CONFIG.email ? `<button class="btn ghost" id="follow">${T.follow}</button>` : ''}<button class="btn ghost" id="report">${T.report}</button></div>
         ${others.length ? `<p class="also">${T.alsoIn} ${others.map(b => `<a ${linkFor(b, a.id)}>${b.platform === 'Web' ? T.inBrowser : T.forP(esc(b.platform))}</a>`).join(', ')}</p>` : ''}
         ${best && myPlatform && !['Autre', 'Web', myPlatform].includes(best.platform) && !(android && !isMobile) ? `<p class="also">${T.notFor(esc(myPlatform))}</p>` : ''}</div>
       ${android && !isMobile ? `<aside class="qr"><div class="qr-code">${QR.svg(url)}</div><div><b>${T.phoneTitle}</b><small>${T.phoneText}</small></div></aside>` : ''}
@@ -124,8 +123,7 @@ async function detail(id) {
     ${android && (myPlatform === 'Android' || !isMobile) ? `<details class="guide"><summary>${T.guideTitle}</summary><ol>${T.guide.map(([t, d]) => `<li><b>${t}</b>${d}</li>`).join('')}</ol></details>` : ''}
     ${a.hasVideo || a.shots.length ? `<div class="shots" aria-label="${T.shots}">${a.hasVideo ? `<video class="demo" src="/video/${a.id}" controls preload="metadata" playsinline aria-label="${T.video}"></video>` : ''}${a.shots.map((s, i) => `<button class="shot" data-i="${i}" aria-label="${T.shotN(i + 1)}"><img src="/shot/${s}" alt="" loading="lazy"></button>`).join('')}</div>` : ''}
     <section class="stats">
-      <div><b>${a.rating ? fmtRating(a.rating) + ' ★' : '—'}</b><span>${T.reviewsN(a.votes)}</span></div>
-      <div><b>${fmtNum(a.downloads)}</b><span>${best?.platform === 'Web' ? T.opens : T.downloads}</span></div>
+      <div><b>${a.rating ? fmtRating(a.rating) + ' ★' : '—'}</b><span>${T.reviews}</span></div>
       <div><b>${esc(best?.version || '—')}</b><span>${best ? (best.platform === 'Web' ? T.webNoInstall : esc(best.platform) + ' · ' + fmtSize(best.size)) : ''}</span></div>
       <div><b>${esc(a.category)}</b><span>${T.updated(fmtDate(a.updatedAt))}</span></div>
     </section>
@@ -296,10 +294,8 @@ async function soon() {
 async function devPage() {
   const [d, apps] = await Promise.all([api('/api/developer'), catalog || api('/api/apps')]);
   view.innerHTML = `<section class="intro"><h1>${esc(d.name || 'RAZ')}</h1>${d.role ? `<p class="tag">${esc(d.role)}${d.location ? ' · ' + esc(d.location) : ''}</p>` : ''}
-    ${d.bio ? `<p class="desc mt">${esc(d.bio)}</p>` : ''}${d.links?.length ? `<p class="cta mt">${d.links.map(l => `<a class="btn ghost small" href="${esc(l.url)}" rel="noopener me" target="_blank">${esc(l.label)} ↗</a>`).join('')}</p>` : ''}</section>
-    <section class="cols"><div><h2>${T.devApps}</h2><div class="gallery tight">${apps.map(card).join('')}</div></div>
-      <aside class="panel"><h2>${T.keyTitle}</h2><div class="hash">${fmtCert(d.keyFingerprint)}</div><p class="note">${T.keyText}</p>
-        <p class="mt"><a href="/api/public-key">/api/public-key</a> · <a href="/transparence">${T.footerLedger}</a></p></aside></section>`;
+    ${d.bio ? `<p class="desc mt">${esc(d.bio)}</p>` : ''}${d.links?.length ? `<p class="cta mt">${d.links.map(l => `<a class="btn ghost small" href="${esc(l.url)}" rel="noopener me" target="_blank">${esc(l.label)}</a>`).join('')}</p>` : ''}</section>
+    <section class="cols"><div><h2>${T.devApps}</h2><div class="gallery tight">${apps.map(card).join('')}</div></div></section>`;
 }
 const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
 async function ledger() {

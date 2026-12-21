@@ -147,7 +147,7 @@ test('avis modérés et signalements', async () => {
   const pending = (await call('/api/admin/reviews')).body; assert.equal(pending.length, 1);
   await call(`/api/admin/reviews/${pending[0].id}/approve`, { method: 'POST' });
   const app = (await call('/api/apps/' + winId)).body;
-  assert.equal(app.reviews[0].comment, 'Bien <script>'); assert.equal(app.rating, 4);
+  assert.equal(app.reviews[0].comment, 'Bien <script>'); assert.equal(app.rating, 4.5); // ma note de départ (5) + l'avis (4)
   assert.equal((await call(`/api/apps/${winId}/report`, { method: 'POST', json: { reason: 'x' } })).status, 400);
   assert.equal((await call(`/api/apps/${winId}/report`, { method: 'POST', json: { reason: 'bug', message: 'plante' } })).status, 200);
   assert.equal((await call('/api/admin/stats')).body.reports, 1);

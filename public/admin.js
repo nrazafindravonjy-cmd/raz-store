@@ -191,7 +191,7 @@ function form(cur) {
       go.textContent = 'Vérification et signature…';
       const saved = await api('/api/admin/apps', { method: 'POST', body: fd });
       if (CLOUD) for (const [i, s] of shots.entries()) { // 4 Mo max par requête sur Vercel : une capture à la fois
-        go.textContent = `Capture ${i + 1}/${shots.length}…`; const one = new FormData(); one.append('id', saved.id); one.append('name', saved.name); one.append('shots', s);
+        go.textContent = `Capture ${i + 1}/${shots.length}…`; const one = new FormData(); one.append('id', saved.id); one.append('shotsOnly', '1'); one.append('shots', s);
         await api('/api/admin/apps', { method: 'POST', body: one }); } toast(cur ? 'App mise à jour' : 'App publiée'); cur ? edit(cur.id) : (tab = 'apps', reload()); }
     catch (err) { toast(err.message); go.disabled = false; go.textContent = cur ? 'Enregistrer' : 'Publier'; }
   };
