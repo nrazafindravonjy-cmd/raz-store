@@ -15,7 +15,7 @@ Object.assign(I18N.fr, {
   ledgerOk: n => `Chaîne vérifiée dans votre navigateur : ${n} entrée${n > 1 ? 's' : ''}, signatures valides.`, ledgerChain: n => `Chaînage vérifié (${n} entrées). Votre navigateur ne sait pas vérifier les signatures Ed25519.`,
   ledgerBad: 'Attention : le journal ne se vérifie pas. Prévenez-moi.', ledgerEmpty: 'Aucune entrée pour l’instant.',
   ev: { publication: 'Publication', retrait: 'Retrait', suppression: 'Suppression', 'blocage antivirus': 'Blocage antivirus', 'app rendue publique': 'Nouvelle app' },
-  offTitle: 'Pack hors-ligne', offText: 'Peu de connexion ? Téléchargez plusieurs apps en un seul fichier, puis partagez-les par Bluetooth ou clé USB. Chaque fichier peut être vérifié ici, même sans internet.',
+  offTitle: 'Pack hors-ligne', offText: 'Peu de connexion ? Téléchargez plusieurs apps en un seul fichier, puis partagez-les par Bluetooth ou clé USB.',
   offPick: 'Choisissez les apps', offGo: 'Télécharger le pack', offVerify: 'Vérifier un fichier reçu', offReady: 'Cette page marche sans connexion : gardez-la en favori.',
   offMatch: (n, v, p) => `Authentique : ${n} ${v} (${p}), publié sur RAZ Store.`, offNone: 'Aucune app ne correspond à ce fichier. Ne l’installez pas.',
 });
@@ -34,7 +34,7 @@ Object.assign(I18N.en, {
   ledgerOk: n => `Chain verified in your browser: ${n} entr${n > 1 ? 'ies' : 'y'}, valid signatures.`, ledgerChain: n => `Chain verified (${n} entries). Your browser cannot check Ed25519 signatures.`,
   ledgerBad: 'Warning: the log does not verify. Please let me know.', ledgerEmpty: 'No entries yet.',
   ev: { publication: 'Release', retrait: 'Removal', suppression: 'Deletion', 'blocage antivirus': 'Antivirus block', 'app rendue publique': 'New app' },
-  offTitle: 'Offline pack', offText: 'Poor connection? Download several apps in one file, then share them over Bluetooth or USB. Any file can be verified here, even offline.',
+  offTitle: 'Offline pack', offText: 'Poor connection? Download several apps in one file, then share them over Bluetooth or USB.',
   offPick: 'Choose apps', offGo: 'Download pack', offVerify: 'Verify a received file', offReady: 'This page works offline: bookmark it.',
   offMatch: (n, v, p) => `Authentic: ${n} ${v} (${p}), published on RAZ Store.`, offNone: 'No app matches this file. Do not install it.',
 });
@@ -53,7 +53,7 @@ Object.assign(I18N.mg, {
   ledgerOk: n => `Voamarina ao amin’ny mpitetinao : andalana ${n}, sonia manan-kery.`, ledgerChain: n => `Voamarina ny rojo (andalana ${n}). Tsy mahay manamarina sonia Ed25519 ny mpitetinao.`,
   ledgerBad: 'Tandremo : tsy voamarina ny rakitra. Ampahafantaro ahy.', ledgerEmpty: 'Mbola tsy misy.',
   ev: { publication: 'Famoahana', retrait: 'Fanesorana', suppression: 'Famafana', 'blocage antivirus': 'Sakana antivirus', 'app rendue publique': 'Fampiharana vaovao' },
-  offTitle: 'Fonosana tsy misy aterineto', offText: 'Ratsy ny aterineto ? Ampidino ho rakitra iray ireo fampiharana maromaro, dia zarao amin’ny Bluetooth na kile USB. Azo hamarinina eto ny rakitra tsirairay, na tsy misy aterineto aza.',
+  offTitle: 'Fonosana tsy misy aterineto', offText: 'Ratsy ny aterineto ? Ampidino ho rakitra iray ireo fampiharana maromaro, dia zarao amin’ny Bluetooth na kile USB.',
   offPick: 'Safidio ny fampiharana', offGo: 'Ampidino ny fonosana', offVerify: 'Hamarino rakitra voaray', offReady: 'Mandeha na tsy misy aterineto ity pejy ity : tehirizo.',
   offMatch: (n, v, p) => `Marina : ${n} ${v} (${p}), navoaka tao amin’ny RAZ Store.`, offNone: 'Tsy misy fampiharana mifanaraka amin’ity rakitra ity. Aza apetraka.',
 });

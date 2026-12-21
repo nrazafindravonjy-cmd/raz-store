@@ -312,19 +312,12 @@ async function ledger() {
   v.className = 'verdict ' + (ok ? 'good' : 'bad'); v.innerHTML = (ok ? CHECK : WARN) + ' ' + esc(!ok ? T.ledgerBad : sigs ? T.ledgerOk(chron.length) : T.ledgerChain(chron.length));
 }
 async function offline() {
+  if (CONFIG.cloud) { history.replaceState(null, '', '/'); return home(); }
   let apps = []; try { apps = (catalog || await api('/api/apps')).filter(a => a.builds.some(b => b.platform !== 'Web')); if (CONFIG.cloud) apps = []; } catch { /* hors ligne */ }
   view.innerHTML = `<section class="intro"><h1>${T.offTitle}</h1><p class="desc mt">${T.offText}</p></section>
     <section class="cols"><div>${apps.length ? `<h2>${T.offPick}</h2><form id="pk" class="list">${apps.map(a => `<label class="line pick"><input type="checkbox" value="${a.id}" checked>${iconHtml(a)}<div><b>${esc(a.name)}</b><br><small>${esc(a.builds.filter(b => b.platform !== 'Web').map(b => `${b.platform} ${b.version} · ${fmtSize(b.size)}`).join(', '))}</small></div></label>`).join('')}
-      <p><button class="btn primary">${T.offGo} ↓</button></p></form>` : ''}</div>
-      <aside class="panel"><h2>${T.offVerify}</h2><label class="drop" id="drop"><input type="file" hidden><b>${T.drop}</b><small>${T.dropHint}</small></label>
-        <p class="verdict" id="verdict" role="status"></p><p class="note">${T.offReady}</p></aside></section>`;
+      <p><button class="btn primary">${T.offGo}</button></p></form>` : ''}</div></section>`;
   $('#pk')?.addEventListener('submit', e => { e.preventDefault(); const ids = [...e.target.querySelectorAll('input:checked')].map(i => i.value); if (ids.length) location.href = '/bundle?apps=' + ids.join(','); });
-  const hashes = await api('/api/hashes').catch(() => []);
-  dropZone($('#drop'), async file => {
-    const v = $('#verdict'); v.className = 'verdict'; v.textContent = T.checking;
-    const h = await sha256Hex(file), hit = hashes.find(x => x.sha256 === h);
-    v.className = 'verdict ' + (hit ? 'good' : 'bad'); v.innerHTML = (hit ? CHECK : WARN) + ' ' + esc(hit ? T.offMatch(hit.app, hit.version, hit.platform) : T.offNone);
-  });
 }
 
 // --- Navigation ---
@@ -356,5 +349,5 @@ document.addEventListener('keydown', e => {
 addEventListener('popstate', route);
 let CONFIG = { email: false };
 chrome();
-api('/api/config').then(c => { CONFIG = c; }).catch(() => {}).finally(route);
+api('/api/config').then(c => { CONFIG = c; if (c.cloud) document.querySelectorAll('a[href="/hors-ligne"]').forEach(a => a.remove()); }).catch(() => {}).finally(route);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
