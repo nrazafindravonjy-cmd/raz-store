@@ -109,6 +109,12 @@ const init = () => ready ||= (async () => {
     for (const { f } of rows) { const fp = path.join(DATA, dir, f); if (fs.existsSync(fp)) { await putBlob(`${dir}/${f}`, fs.readFileSync(fp)); fs.rmSync(fp); } }
   // Ma note personnelle (5 étoiles) sur les apps déjà publiées, une seule fois
   if (!await setting('owner_reviews')) { await db.run("INSERT OR IGNORE INTO reviews(app_id,voter,stars,comment,approved,created_at) SELECT id,'owner',5,'',1,created_at FROM apps"); await setSetting('owner_reviews', '1'); }
+  // Descriptions fournies dans seed/descriptions.json : appliquées une fois, seulement si la fiche n'en a pas
+  const seedFile = path.join(__dirname, 'seed', 'descriptions.json');
+  if (fs.existsSync(seedFile)) for (const [id, text] of Object.entries(JSON.parse(fs.readFileSync(seedFile, 'utf8')))) {
+    const k = 'seed_desc_' + id; if (await setting(k)) continue;
+    await db.run("UPDATE apps SET description=? WHERE id=? AND (description IS NULL OR description='')", String(text).slice(0, 4000), id); await setSetting(k, '1');
+  }
   if (!await setting('vapid')) await setSetting('vapid', JSON.stringify(push.generateVapid()));
   VAPID = JSON.parse(await setting('vapid'));
 })();

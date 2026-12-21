@@ -1,7 +1,22 @@
 {
   "buildCommand": "mkdir -p vercel-static && echo ok > vercel-static/_static.txt",
   "outputDirectory": "vercel-static",
-  "rewrites": [{ "source": "/(.*)", "destination": "/api?__p=/$1" }],
-  "functions": { "api/index.js": { "includeFiles": "{public,lib}/**", "maxDuration": 60 } },
-  "crons": [{ "path": "/api/cron", "schedule": "17 4 * * *" }]
+  "rewrites": [
+    {
+      "source": "/(.*)",
+      "destination": "/api?__p=/$1"
+    }
+  ],
+  "functions": {
+    "api/index.js": {
+      "includeFiles": "{public,lib,seed}/**",
+      "maxDuration": 60
+    }
+  },
+  "crons": [
+    {
+      "path": "/api/cron",
+      "schedule": "17 4 * * *"
+    }
+  ]
 }

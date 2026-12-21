@@ -76,7 +76,7 @@ function md(text) {
     const li = line.match(/^\s*[-*•]\s+(.*)/);
     if (li) { if (!list) { out += '<ul>'; list = true; } out += `<li>${inline(li[1])}</li>`; continue; }
     if (list) { out += '</ul>'; list = false; }
-    const h = line.match(/^#{1,3}\s+(.*)/);
+    const h = line.match(/^#{1,3}\s+(.*)/) || (/^[^a-zà-ÿ]{3,60}$/.test(line.trim()) && /[A-ZÀ-Ý]{3}/.test(line) ? [, line.trim()] : null); // titre : « # Titre » ou ligne en MAJUSCULES
     if (h) out += `<b class="mdh">${inline(h[1])}</b>`; else if (line.trim()) out += `<p>${inline(line)}</p>`;
   }
   return out + (list ? '</ul>' : '');
@@ -129,7 +129,7 @@ async function detail(id) {
     </section>
     <section class="cols">
       <div>
-        <div class="block"><h2>${T.about}</h2><p class="desc">${esc(a.description) || T.noDesc}</p></div>
+        <div class="block"><h2>${T.about}</h2>${a.description ? `<div class="desc md">${md(a.description)}</div>` : `<p class="desc">${T.noDesc}</p>`}</div>
         ${a.versions.length ? `<div class="block"><h2>${T.whatsNew}</h2>${a.versions.slice(0, 6).map(v => `
           <div class="ver"><header><b>${T.versionN(esc(v.version))} <small>· ${esc(v.platform)}${v.channel === 'beta' ? ' · ' + T.betaBadge : ''}</small></b><time>${v.scheduled ? T.scheduled(fmtDate(v.scheduled)) : fmtDate(v.createdAt)}</time></header>
             ${v.notes ? `<div class="md">${md(v.notes)}</div>` : ''}${v.scan.status !== 'flagged' && v.platform !== 'Web' && !v.scheduled && ![...a.builds, ...a.betaBuilds].some(b => b.id === v.id) ? `<a href="/download/${v.id}" download>${T.dlThis}</a>` : ''}</div>`).join('')}</div>` : ''}

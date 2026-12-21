@@ -250,3 +250,4 @@ footer .links{display:flex;gap:18px;flex-wrap:wrap}
   .stats{grid-template-columns:repeat(3,1fr);gap:0}.stats div:nth-child(3){padding-left:12px;border-left:1px solid var(--line)}.stats div{padding:0 12px}.stats b{font-size:18px}
   .shots,.strip{max-width:100%}
 }
+.desc.md p+p,.desc.md ul{margin-top:10px}.desc.md .mdh{margin-top:20px;font-size:13px;letter-spacing:.06em;color:var(--ink)}
