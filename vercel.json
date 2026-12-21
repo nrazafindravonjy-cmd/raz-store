@@ -1,0 +1,7 @@
+{
+  "buildCommand": "mkdir -p vercel-static",
+  "outputDirectory": "vercel-static",
+  "rewrites": [{ "source": "/(.*)", "destination": "/api?__p=/$1" }],
+  "functions": { "api/index.js": { "includeFiles": "{public,lib}/**", "maxDuration": 60 } },
+  "crons": [{ "path": "/api/cron", "schedule": "17 4 * * *" }]
+}
