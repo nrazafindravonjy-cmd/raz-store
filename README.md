@@ -38,4 +38,4 @@ Brouillons et aperçu, canal bêta par lien secret, publication programmée, lie
 
 Variables : `SMTP_URL` (ex. `smtps://user:pass@smtp.exemple.com`), `MAIL_FROM`, `ADMIN_EMAIL`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `GITHUB_WEBHOOK_SECRET`, `GITHUB_TOKEN` (dépôts privés). Webhook GitHub : `POST /hooks/github`, événement « Releases » ; une prerelease part en bêta.
 
-Logo : police Gulfs Display (Studio Sun, payante). Placez votre fichier sous licence dans `public/fonts/GulfsDisplay.woff2` ; sans lui, une serif système prend le relais.
+Logo : « raz » en Bodoni Moda (licence SIL OFL, fichier et licence dans `public/fonts/`).

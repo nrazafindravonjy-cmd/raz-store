@@ -733,7 +733,7 @@ on('GET', '/api/admin/backup', async (req, res) => {
 
 // ---------- Pages (aperçus de partage, référencement) ----------
 const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png',
-  '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2', '.woff': 'font/woff' };
+  '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.woff': 'font/woff' };
 const ldJson = obj => `<script type="application/ld+json">${JSON.stringify(obj).replace(/</g, '\\u003c')}</script>`;
 function page(req, res, file, meta) {
   const o = originOf(req);
@@ -778,7 +778,7 @@ function serveStatic(req, res, p) {
   if (short && !RESERVED.has(short[1])) { const a = q('SELECT id FROM apps WHERE slug=? AND draft=0').get(short[1]); if (a) return redirect(res, `/app/${a.id}`, 301); }
   const fp = path.join(PUBLIC, path.normalize(p.slice(1)));
   if (!fp.startsWith(PUBLIC + path.sep) || /\.html$/.test(fp) || !fs.existsSync(fp) || !fs.statSync(fp).isFile()) return notFound(res);
-  const fontCache = /\.woff2?$/.test(fp) ? { 'Cache-Control': 'public, max-age=31536000, immutable' } : { 'Cache-Control': 'no-cache' };
+  const fontCache = /\.(woff2?|ttf)$/.test(fp) ? { 'Cache-Control': 'public, max-age=31536000, immutable' } : { 'Cache-Control': 'no-cache' };
   sendFile(res, fp, MIME[path.extname(fp)] || 'application/octet-stream', fontCache);
 }
 
