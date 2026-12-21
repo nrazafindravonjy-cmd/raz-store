@@ -239,3 +239,14 @@ footer .links{display:flex;gap:18px;flex-wrap:wrap}
 @media (max-width:820px){.hero{grid-template-columns:1fr;padding:28px;gap:20px}.hero .icon{width:110px;font-size:44px;border-radius:26px}
   .strip{grid-auto-columns:150px;gap:20px}.sticky{display:block}.demo{height:360px}footer .links{gap:12px}}
 .form select{border:0;background:var(--tint);border-radius:14px;padding:13px 16px;font-size:15px}.bars.small div{grid-template-columns:120px 1fr 40px}
+/* v6 : moins d'espaces vides, en-tête mobile sans débordement */
+.intro{padding:48px 0 32px}.gallery{padding:40px 0 56px}.cols{padding:40px 0 64px}.block+.block{margin-top:40px}
+.stats{grid-template-columns:repeat(3,1fr)}
+@media (max-width:820px){
+  .top{height:auto;flex-wrap:wrap;gap:6px 0;padding-top:14px;padding-bottom:10px}
+  .top nav{width:100%;overflow-x:auto;white-space:nowrap;scrollbar-width:none;gap:18px;padding-bottom:2px}.top nav::-webkit-scrollbar{display:none}
+  .top nav select{margin-left:auto}
+  .intro{padding:24px 0 20px}.gallery{padding:28px 0 40px}.cols{padding:28px 0 48px;gap:32px}
+  .stats{grid-template-columns:repeat(3,1fr);gap:0}.stats div:nth-child(3){padding-left:12px;border-left:1px solid var(--line)}.stats div{padding:0 12px}.stats b{font-size:18px}
+  .shots,.strip{max-width:100%}
+}
