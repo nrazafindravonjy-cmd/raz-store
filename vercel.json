@@ -1,5 +1,5 @@
 {
-  "buildCommand": "mkdir -p vercel-static",
+  "buildCommand": "mkdir -p vercel-static && echo ok > vercel-static/_static.txt",
   "outputDirectory": "vercel-static",
   "rewrites": [{ "source": "/(.*)", "destination": "/api?__p=/$1" }],
   "functions": { "api/index.js": { "includeFiles": "{public,lib}/**", "maxDuration": 60 } },
