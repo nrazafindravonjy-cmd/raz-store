@@ -305,9 +305,22 @@ async function soon() {
 }
 async function devPage() {
   const [d, apps] = await Promise.all([api('/api/developer'), catalog || api('/api/apps')]);
-  view.innerHTML = `<section class="intro dev-intro">${d.photo ? `<img class="dev-photo" src="/dev-photo?v=${esc(d.photo)}" alt="${esc(d.name || '')}">` : ''}<div><h1>${esc(d.name || 'RAZ')}</h1>${d.role ? `<p class="tag">${esc(d.role)}${d.location ? ' · ' + esc(d.location) : ''}</p>` : ''}
-    ${d.bio ? `<p class="desc mt">${esc(d.bio)}</p>` : ''}${d.links?.length ? `<p class="cta mt">${d.links.map(l => `<a class="btn ghost small" href="${esc(l.url)}" rel="noopener me" target="_blank">${esc(l.label)}</a>`).join('')}</p>` : ''}</div></section>
-    <section class="cols"><div><h2>${T.devApps}</h2><div class="gallery tight">${apps.map(card).join('')}</div></div></section>`;
+  const name = d.name || 'RAZ', bio = String(d.bio || '').trim();
+  const email = (bio.match(/[\w.+-]+@[\w-]+(\.[\w-]+)+/) || [])[0];
+  // Paragraphes de la présentation : le premier en chapeau, les adresses e-mail cliquables
+  const paras = bio.split(/\n\s*\n/).map(p => esc(p.trim()).replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, m => `<a href="mailto:${m}">${m}</a>`).replace(/\n/g, '<br>'));
+  const cats = [...new Set(apps.map(x => x.category))], plats = [...new Set(apps.flatMap(x => x.builds.map(b => b.platform)))];
+  const facts = [[T.factsApps, apps.length], [T.factsCats, cats.join(', ') || '—'], [T.factsPlat, plats.join(', ') || '—'], d.location ? [T.factsBase, d.location] : null].filter(Boolean);
+  view.innerHTML = `<section class="dev-hero">
+      <div class="dev-avatar">${d.photo ? `<img src="/dev-photo?v=${esc(d.photo)}" alt="${esc(name)}">` : `<span class="grad">${esc(name[0].toUpperCase())}</span>`}</div>
+      <div><h1>${esc(name)}</h1>
+        <p class="dev-meta">${d.role ? `<span class="pill">${esc(d.role)}</span>` : ''}${d.location ? `<span class="pill">${esc(d.location)}</span>` : ''}</p>
+        ${paras[0] ? `<p class="dev-lead">${paras[0]}</p>` : ''}
+        <p class="cta">${email ? `<a class="btn primary" href="mailto:${esc(email)}">${T.contactMe}</a>` : ''}${(d.links || []).map(l => `<a class="btn ghost" href="${esc(l.url)}" rel="noopener me" target="_blank">${esc(l.label)}</a>`).join('')}</p></div>
+    </section>
+    ${paras.length > 1 || facts.length ? `<section class="dev-body"><div class="desc md">${paras.slice(1).map(p => `<p>${p}</p>`).join('')}</div>
+      <dl class="dev-facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(String(v))}</dd></div>`).join('')}</dl></section>` : ''}
+    <section class="dev-apps"><h2>${T.devApps}</h2><div class="gallery ${apps.length < 4 ? 'showcase' : 'tight'}">${(apps.length < 4 ? apps.map(showcase) : apps.map(card)).join('')}</div></section>`;
 }
 const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
 async function ledger() {

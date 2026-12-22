@@ -61,3 +61,6 @@ Object.assign(I18N.mg, {
 Object.assign(I18N.fr, { secMore: n => `Voir les ${n} autres contrôles`, more: 'Plus', readMore: 'Lire la suite', readLess: 'Réduire', seeApp: 'Voir la fiche' });
 Object.assign(I18N.en, { secMore: n => `See ${n} more checks`, more: 'More', readMore: 'Read more', readLess: 'Show less', seeApp: 'View details' });
 Object.assign(I18N.mg, { secMore: n => `Hijery ireo fanaraha-maso ${n} hafa`, more: 'Hafa', readMore: 'Vakio ny tohiny', readLess: 'Afeno', seeApp: 'Hijery' });
+Object.assign(I18N.fr, { contactMe: 'Me contacter', factsApps: 'Apps publiées', factsCats: 'Catégories', factsPlat: 'Plateformes', factsBase: 'Basé à' });
+Object.assign(I18N.en, { contactMe: 'Contact me', factsApps: 'Published apps', factsCats: 'Categories', factsPlat: 'Platforms', factsBase: 'Based in' });
+Object.assign(I18N.mg, { contactMe: 'Hifandray amiko', factsApps: 'Fampiharana navoaka', factsCats: 'Sokajy', factsPlat: 'Sehatra', factsBase: 'Monina ao' });
