@@ -33,7 +33,7 @@ const SMTP_URL = env.SMTP_URL || '', MAIL_FROM = env.MAIL_FROM || '', ADMIN_EMAI
 const TG = env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID ? { token: env.TELEGRAM_BOT_TOKEN, chat: env.TELEGRAM_CHAT_ID } : null;
 const GH_SECRET = env.GITHUB_WEBHOOK_SECRET || '', GH_TOKEN = env.GITHUB_TOKEN || '';
 const CRON_SECRET = env.CRON_SECRET || '';
-const MAX_APP = 300 * 1024 * 1024, MAX_VIDEO = 100 * 1024 * 1024, MAX_ICON = 1024 * 1024, MAX_SHOT = 3 * 1024 * 1024, MAX_SHOTS = 8;
+const MAX_APP = 300 * 1024 * 1024, SHOT_LANG = v => LANGS.includes(v) ? v : null, MAX_VIDEO = 100 * 1024 * 1024, MAX_ICON = 1024 * 1024, MAX_SHOT = 3 * 1024 * 1024, MAX_SHOTS = 24;
 const MAX_FORM = CLOUD ? 4 * 1024 * 1024 : MAX_ICON + MAX_SHOTS * MAX_SHOT + 65536; // Vercel limite une requête à 4,5 Mo
 const SECURE_COOKIE = env.NODE_ENV === 'production' || CLOUD;
 const RESERVED = new Set(['api', 'app', 'admin', 'play', 'download', 'icon', 'shot', 'video', 'dev', 'bientot', 'transparence', 'hors-ligne', 'bundle',
@@ -103,8 +103,9 @@ const init = () => ready ||= (async () => {
   const add = async (t, c, def) => { const have = await cols(t); if (have.length && !have.includes(c)) await db.exec(`ALTER TABLE ${t} ADD COLUMN ${c} ${def}`); };
   for (const [t, c, d] of [['apps', 'slug', 'TEXT'], ['apps', 'featured', 'INTEGER DEFAULT 0'], ['apps', 'draft', 'INTEGER DEFAULT 0'], ['apps', 'github_repo', 'TEXT'],
     ['apps', 'beta_token', 'TEXT'], ['apps', 'video', 'TEXT'], ['versions', 'channel', "TEXT DEFAULT 'stable'"], ['versions', 'published_at', 'TEXT'],
-    ['versions', 'notified', 'INTEGER DEFAULT 0'], ['versions', 'url', 'TEXT'], ['reviews', 'reply', 'TEXT'], ['reviews', 'reply_at', 'TEXT']]) await add(t, c, d);
+    ['versions', 'notified', 'INTEGER DEFAULT 0'], ['versions', 'url', 'TEXT'], ['reviews', 'reply', 'TEXT'], ['reviews', 'reply_at', 'TEXT'], ['apps', 'i18n', 'TEXT'], ['shots', 'lang', 'TEXT']]) await add(t, c, d);
   await db.exec(SCHEMA);
+  for (const [t, c] of [['apps', 'i18n'], ['shots', 'lang']]) await add(t, c, 'TEXT');
   await db.exec('UPDATE versions SET published_at=created_at WHERE published_at IS NULL; UPDATE versions SET notified=1 WHERE notified IS NULL');
   // Anciennes images (v4 et avant) : copiées du disque vers la base
   if (!CLOUD) for (const [dir, rows] of [['icons', await db.all('SELECT icon f FROM apps WHERE icon IS NOT NULL')], ['shots', await db.all('SELECT file f FROM shots')]])
@@ -116,6 +117,14 @@ const init = () => ready ||= (async () => {
   if (fs.existsSync(seedFile)) for (const [id, text] of Object.entries(JSON.parse(fs.readFileSync(seedFile, 'utf8')))) {
     const k = 'seed_desc_' + id; if (await setting(k)) continue;
     await db.run("UPDATE apps SET description=? WHERE id=? AND (description IS NULL OR description='')", String(text).slice(0, 4000), id); await setSetting(k, '1');
+  }
+  // Traductions fournies dans seed/i18n.json : appliquées une fois, seulement là où il n'y en a pas encore
+  const i18nFile = path.join(__dirname, 'seed', 'i18n.json');
+  if (fs.existsSync(i18nFile) && !await setting('seed_i18n_1')) {
+    const seed = JSON.parse(fs.readFileSync(i18nFile, 'utf8'));
+    for (const [id, tr] of Object.entries(seed.apps || {})) await db.run("UPDATE apps SET i18n=? WHERE id=? AND (i18n IS NULL OR i18n='' OR i18n='{}')", JSON.stringify(tr), id);
+    const dev = JSON.parse(await setting('developer') || '{}'); if (seed.developer && !dev.i18n) await setSetting('developer', JSON.stringify({ ...dev, i18n: seed.developer }));
+    await setSetting('seed_i18n_1', '1');
   }
   if (!await setting('ideas_from_upcoming')) { await db.run("INSERT OR IGNORE INTO ideas(id,title,pitch,author,stage,created_at,updated_at) SELECT id,name,COALESCE(tagline,''),'','building',created_at,created_at FROM upcoming"); await setSetting('ideas_from_upcoming', '1'); }
   if (!await setting('vapid')) await setSetting('vapid', JSON.stringify(push.generateVapid()));
@@ -250,13 +259,17 @@ const pubVersion = v => ({ id: v.id, version: v.version, platform: v.platform, c
   signature: v.signature, cert: v.cert_sha256, notes: v.notes, scan: { status: v.scan_status, ...JSON.parse(v.scan_detail || '{}') }, external: !!v.url,
   createdAt: v.published_at || v.created_at, scheduled: !isLive(v) ? v.published_at : undefined });
 const ratingOf = id => q('SELECT ROUND(AVG(stars),1) avg, COUNT(*) n FROM reviews WHERE app_id=?').get(id);
+// Traductions du contenu : { en: { tagline, description }, mg: {…}, fr: {…} } ; le texte de base sert de repli
+const LANGS = ['fr', 'en', 'mg'];
+const i18nOf = (raw, full) => { const o = JSON.parse(raw || '{}'); if (!full) for (const l in o) delete o[l].description; return o; };
+const readI18n = (get, keys, max) => Object.fromEntries(LANGS.map(l => [l, Object.fromEntries(keys.map(k => [k, clean(get(k + '_' + l), max[k])]).filter(([, v]) => v))]).filter(([, v]) => Object.keys(v).length));
 async function pubApp(a, { full = false, beta = false, admin = false } = {}) {
-  const [r, vs, shots] = await Promise.all([ratingOf(a.id), versionsOf(a.id, { beta, admin }), q('SELECT id FROM shots WHERE app_id=? ORDER BY pos').all(a.id)]);
+  const [r, vs, shots] = await Promise.all([ratingOf(a.id), versionsOf(a.id, { beta, admin }), q('SELECT id, lang FROM shots WHERE app_id=? ORDER BY pos').all(a.id)]);
   const versions = vs.map(pubVersion);
   const builds = latestBuilds(versions.filter(v => !v.scheduled)).sort((x, y) => (x.channel === 'beta') - (y.channel === 'beta'));
   const out = { id: a.id, name: a.name, slug: a.slug, tagline: a.tagline, category: a.category, hasIcon: !!a.icon, hasVideo: !!a.video,
     featured: !!a.featured, draft: !!a.draft, downloads: a.downloads, rating: r.avg, votes: r.n, createdAt: a.created_at, updatedAt: a.updated_at,
-    builds: builds.filter(b => b.channel !== 'beta'), betaBuilds: beta || admin ? builds.filter(b => b.channel === 'beta') : [], shots: shots.map(s => s.id) };
+    builds: builds.filter(b => b.channel !== 'beta'), betaBuilds: beta || admin ? builds.filter(b => b.channel === 'beta') : [], shots: shots.map(s => s.id), shotLangs: Object.fromEntries(shots.filter(s => s.lang).map(s => [s.id, s.lang])), i18n: i18nOf(a.i18n, full) };
   if (full) Object.assign(out, { description: a.description, versions });
   if (admin) Object.assign(out, { betaToken: a.beta_token, githubRepo: a.github_repo });
   return out;
@@ -805,16 +818,18 @@ on('POST', '/api/admin/apps', async (req, res) => {
   // Captures envoyées une par une (mode cloud) : on n'ajoute que l'image, sans toucher au reste de la fiche
   if (existing && f('shotsOnly') === '1') {
     for (const [i, img] of shotImgs.entries()) { const sid = newId(); await putBlob(`shots/${sid}${img.ext}`, img.buf);
-      await q('INSERT INTO shots(id,app_id,file,pos) VALUES(?,?,?,?)').run(sid, id, sid + img.ext, count + i); }
+      await q('INSERT INTO shots(id,app_id,file,pos,lang) VALUES(?,?,?,?,?)').run(sid, id, sid + img.ext, count + i, SHOT_LANG(f('shotsLang'))); }
     return json(res, 200, await pubApp(await getApp(id), { full: true, admin: true }));
   }
   // 2. Écrire
   const draft = f('draft') === '1' ? 1 : 0, featured = f('featured') === '1' ? 1 : 0, stamp = now();
   const fields = [name, clean(f('tagline'), 90), clean(f('description'), 4000), clean(f('category'), 30) || 'Outil', slug, repo || null, draft, featured];
   if (featured) await q('UPDATE apps SET featured=0').run();
+  const tr = f('i18n') === '1' ? JSON.stringify(readI18n(f, ['tagline', 'description'], { tagline: 90, description: 4000 })) : undefined;
   if (existing) await q('UPDATE apps SET name=?, tagline=?, description=?, category=?, slug=?, github_repo=?, draft=?, featured=?, updated_at=? WHERE id=?').run(...fields, stamp, id);
   else await q('INSERT INTO apps(id,name,tagline,description,category,slug,github_repo,draft,featured,beta_token,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
     .run(id, ...fields, crypto.randomBytes(12).toString('base64url'), stamp, stamp);
+  if (tr !== undefined) await q('UPDATE apps SET i18n=? WHERE id=?').run(tr, id);
   if (!existing) await q("INSERT OR IGNORE INTO reviews(app_id,voter,stars,comment,approved,created_at) VALUES(?,'owner',5,'',1,?)").run(id, stamp); // ma note de départ
   if (iconImg) {
     if (existing?.icon) await q('DELETE FROM blobs WHERE k=?').run('icons/' + existing.icon);
@@ -822,7 +837,7 @@ on('POST', '/api/admin/apps', async (req, res) => {
     await putBlob('icons/' + file, iconImg.buf); await q('UPDATE apps SET icon=? WHERE id=?').run(file, id);
   }
   for (const [i, img] of shotImgs.entries()) { const sid = newId(); await putBlob(`shots/${sid}${img.ext}`, img.buf);
-    await q('INSERT INTO shots(id,app_id,file,pos) VALUES(?,?,?,?)').run(sid, id, sid + img.ext, count + i); }
+    await q('INSERT INTO shots(id,app_id,file,pos,lang) VALUES(?,?,?,?,?)').run(sid, id, sid + img.ext, count + i, SHOT_LANG(f('shotsLang'))); }
   if (video || videoUrl) {
     if (existing?.video && !/^https:/.test(existing.video)) fs.rmSync(path.join(DATA, 'videos', existing.video), { force: true });
     if (video) { fs.renameSync(video.vt.fp, path.join(DATA, 'videos', id + video.ext)); fs.rmSync(video.vt.fp + '.json', { force: true }); }
@@ -892,7 +907,8 @@ on('POST', '/api/admin/developer', async (req, res) => {
   const b = await readJson(req, 16384);
   const links = String(b.links || '').split('\n').map(l => l.split('|').map(x => x.trim())).filter(([l, u]) => l && /^https:\/\/[^\s"<>]+$/.test(u || '')).slice(0, 8).map(([l, u]) => ({ label: clean(l, 40), url: u }));
   const prev = JSON.parse(await setting('developer') || '{}');
-  await setSetting('developer', JSON.stringify({ photo: prev.photo, name: clean(b.name, 60), role: clean(b.role, 80), location: clean(b.location, 60), bio: clean(b.bio, 2000), links }));
+  await setSetting('developer', JSON.stringify({ photo: prev.photo, name: clean(b.name, 60), role: clean(b.role, 80), location: clean(b.location, 60), bio: clean(b.bio, 2000), links,
+    i18n: b.i18n ? readI18n(k => b[k], ['role', 'bio'], { role: 80, bio: 2000 }) : prev.i18n }));
   await audit(req, 'profil développeur modifié'); json(res, 200, { ok: true });
 });
 // Photo du profil développeur (page /dev) : stockée dans la base comme les icônes

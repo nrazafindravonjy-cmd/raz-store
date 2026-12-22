@@ -103,6 +103,9 @@ const PANES = {
     $('#pane').innerHTML = `<form class="form" id="df"><p class="muted">Affiché sur la page publique <a href="/dev">/dev</a>, avec l'empreinte de votre clé de signature.</p>
       <label>Nom affiché<input name="name" maxlength="60" value="${esc(d.name || '')}"></label><div class="row"><label>Rôle<input name="role" maxlength="80" value="${esc(d.role || '')}"></label><label>Lieu<input name="location" maxlength="60" value="${esc(d.location || '')}"></label></div>
       <label>Présentation<textarea name="bio" rows="6" maxlength="2000">${esc(d.bio || '')}</textarea></label>
+      <input type="hidden" name="i18n" value="1"><details class="tr" open><summary>Traductions (le texte ci-dessus sert de repli)</summary>
+      ${[['fr', 'Français'], ['en', 'Anglais'], ['mg', 'Malgache']].map(([l, n]) => `<div class="row"><label>Rôle · ${n}<input name="role_${l}" maxlength="80" value="${esc(d.i18n?.[l]?.role || '')}"></label></div>
+        <label>Présentation · ${n}<textarea name="bio_${l}" rows="4" maxlength="2000">${esc(d.i18n?.[l]?.bio || '')}</textarea></label>`).join('')}</details>
       <label>Liens (un par ligne : Nom | https://…)<textarea name="links" rows="4">${esc((d.links || []).map(l => l.label + ' | ' + l.url).join('\n'))}</textarea></label>
       <p><button class="btn primary">Enregistrer</button></p></form>
       <form class="form mt" id="pf2"><h2>Photo</h2>${d.photo ? `<img class="dev-photo" src="/dev-photo?v=${esc(d.photo)}" alt="">` : '<p class="muted">Aucune photo.</p>'}
@@ -152,13 +155,19 @@ const FIELDS = cur => `
   <label>Phrase d'accroche<input name="tagline" maxlength="90" placeholder="Ce que fait l'app, en une ligne" value="${esc(cur?.tagline || '')}"></label>
   <label>Catégorie<input name="category" maxlength="30" placeholder="Outil, Jeu, Finance…" value="${esc(cur?.category || '')}"></label>
   <label>Description<textarea name="description" rows="6" maxlength="4000">${esc(cur?.description || '')}</textarea></label>
+  <input type="hidden" name="i18n" value="1">
+  <details class="tr"${cur?.i18n && Object.keys(cur.i18n).length ? ' open' : ''}><summary>Traductions (anglais, malgache)</summary>
+  ${[['en', 'Anglais'], ['mg', 'Malgache']].map(([l, n]) => `<label>Accroche · ${n}<input name="tagline_${l}" maxlength="90" value="${esc(cur?.i18n?.[l]?.tagline || '')}"></label>
+    <label>Description · ${n}<textarea name="description_${l}" rows="5" maxlength="4000">${esc(cur?.i18n?.[l]?.description || '')}</textarea></label>`).join('')}
+  <p class="muted">Laissez vide pour afficher le texte français.</p></details>
   <div class="row"><label>Lien court (store/<b>nom</b>)<input name="slug" maxlength="30" pattern="[a-z0-9-]*" placeholder="meteo" value="${esc(cur?.slug || '')}"></label>
     <label>Dépôt GitHub (publication auto)<input name="github_repo" maxlength="100" placeholder="moi/mon-app" value="${esc(cur?.githubRepo || '')}"></label></div>
   <label class="inline"><input type="checkbox" name="featured" value="1" ${cur?.featured ? 'checked' : ''}> Mettre à la une sur l'accueil</label>
   <label class="inline"><input type="checkbox" name="draft" value="1" ${cur?.draft ? 'checked' : ''}> Brouillon (visible par vous seul, via « Voir »)</label>
   ${CLOUD ? `<label>Vidéo de démonstration (lien .mp4/.webm d’une release GitHub)<input name="videoUrl" type="url" maxlength="500" placeholder="https://github.com/moi/app/releases/download/v1/demo.mp4"></label>` : `<label>Vidéo de démonstration (MP4 ou WebM, 100 Mo max)<input type="file" name="video" accept=".mp4,.webm"></label>`}
   <div class="row"><label>Icône (carrée, 1 Mo max)<input type="file" name="icon" accept=".png,.jpg,.jpeg,.webp"></label>
-    <label>Captures d'écran (8 max, 3 Mo chacune)<input type="file" name="shots" multiple accept=".png,.jpg,.jpeg,.webp"></label></div>
+    <label>Captures d'écran (3 Mo chacune)<input type="file" name="shots" multiple accept=".png,.jpg,.jpeg,.webp"></label></div>
+  <label>Langue de ces captures<select name="shotsLang"><option value="">Toutes les langues</option><option value="fr">Français</option><option value="en">Anglais</option><option value="mg">Malgache</option></select></label>
   <h2 class="mt">${cur ? 'Nouvelle version (facultatif)' : 'Fichier'}</h2>
   ${CLOUD ? `<label>Lien du fichier dans une release GitHub (dépôt public) <small>(un APK pré-remplit le formulaire)</small><input name="sourceUrl" type="url" maxlength="500" placeholder="https://github.com/moi/app/releases/download/v1.0.0/app.apk" ${cur ? '' : 'required'}></label><p><button type="button" class="btn ghost" id="inspect">Analyser</button></p>` : `<label>Fichier .apk .exe .msi .dmg .pkg .deb .appimage .zip <small>(un APK pré-remplit le formulaire)</small><input type="file" name="file" accept=".apk,.aab,.exe,.msi,.dmg,.pkg,.deb,.appimage,.zip" ${cur ? '' : 'required'}></label>`}
   <label class="inline"><input type="checkbox" name="webapp" value="1" ${cur?.builds?.some(b => b.platform === 'Web') ? 'checked' : ''}> C'est une app web (zip contenant un index.html)</label>
@@ -213,7 +222,7 @@ function form(cur) {
       go.textContent = 'Vérification et signature…';
       const saved = await api('/api/admin/apps', { method: 'POST', body: fd });
       if (CLOUD) for (const [i, s] of shots.entries()) { // 4 Mo max par requête sur Vercel : une capture à la fois
-        go.textContent = `Capture ${i + 1}/${shots.length}…`; const one = new FormData(); one.append('id', saved.id); one.append('shotsOnly', '1'); one.append('shots', s);
+        go.textContent = `Capture ${i + 1}/${shots.length}…`; const one = new FormData(); one.append('id', saved.id); one.append('shotsOnly', '1'); one.append('shotsLang', fd.get('shotsLang') || ''); one.append('shots', s);
         await api('/api/admin/apps', { method: 'POST', body: one }); } toast(cur ? 'App mise à jour' : 'App publiée'); cur ? edit(cur.id) : (tab = 'apps', reload()); }
     catch (err) { toast(err.message); go.disabled = false; go.textContent = cur ? 'Enregistrer' : 'Publier'; }
   };
@@ -240,7 +249,7 @@ async function edit(id) {
     <h2 class="mt">Versions</h2><div class="list">${a.versions.map(v => `<div class="line"><div><b>${esc(v.platform)} ${esc(v.version)}</b>
       ${[...a.builds, ...a.betaBuilds].some(b => b.id === v.id) ? '<span class="badge">en ligne</span>' : ''}${v.channel === 'beta' ? ' <span class="pill">bêta</span>' : ''}${v.scheduled ? ` <span class="pill">programmée ${new Date(v.scheduled).toLocaleString('fr-FR')}</span>` : ''}<br><small>${fmtDate(v.createdAt)} · ${fmtSize(v.size)} · ${SCAN[v.scan.status] || '—'}</small></div>
       <button class="btn ghost small" data-scan="${v.id}">Re-scanner</button><button class="btn danger small" data-dv="${v.id}">Retirer</button></div>`).join('') || '<p class="muted">Aucune version.</p>'}</div>
-    ${a.shots.length ? `<h2>Captures</h2><div class="thumbs">${a.shots.map(s => `<div class="thumb"><img src="/shot/${s}" alt=""><button data-ds="${s}" aria-label="Supprimer">×</button></div>`).join('')}</div>` : ''}
+    ${a.shots.length ? `<h2>Captures</h2><div class="thumbs">${a.shots.map(s => `<div class="thumb"><img src="/shot/${s}" alt=""><span class="lang-tag">${({ fr: 'FR', en: 'EN', mg: 'MG' })[a.shotLangs?.[s]] || 'Toutes'}</span><button data-ds="${s}" aria-label="Supprimer">×</button></div>`).join('')}</div>` : ''}
     <div id="ef"></div>`;
   const keep = $('#pane').innerHTML; form(a); $('#pane').insertAdjacentHTML('afterbegin', keep); $('#ef').replaceWith($('#pf'));
   $('#backL').onclick = () => { tab = 'apps'; reload(); };
