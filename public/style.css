@@ -258,3 +258,6 @@ footer .links{display:flex;gap:18px;flex-wrap:wrap}
 h2{font-weight:700;letter-spacing:-.025em;font-size:24px}
 .grad{font-style:normal;background:linear-gradient(100deg,#1d1d1f 0%,#6e6e73 55%,#b0b0b5 100%);-webkit-background-clip:text;background-clip:text;color:transparent;padding-right:.06em}
 @media (prefers-color-scheme:dark){.grad{background-image:linear-gradient(100deg,#f5f5f7 0%,#a1a1a6 55%,#6e6e73 100%)}}
+/* Gris métallique (acier brossé) : reflets clairs et ombres alternés */
+.grad{background-image:linear-gradient(115deg,#2f3236 0%,#7d8086 18%,#bfc2c6 32%,#6b6e74 46%,#aeb1b6 60%,#4f5257 76%,#9a9da2 90%,#3a3d41 100%)}
+@media (prefers-color-scheme:dark){.grad{background-image:linear-gradient(115deg,#8a8d92 0%,#e6e7e9 18%,#9a9da2 34%,#f4f5f6 50%,#80838a 66%,#d2d4d7 84%,#9da0a5 100%)}}
