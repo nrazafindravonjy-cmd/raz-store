@@ -887,7 +887,7 @@ async function serveStatic(req, res, p) {
   if (m) { const a = await getApp(m[1]); return await canSee(a, req) ? appPage(req, res, a, p) : page(req, res, 'index.html', { title: 'App introuvable — RAZ Store', description: '', path: p, status: 404, noindex: true }); }
   if (p === '/') { const list = await q('SELECT id, name, tagline, description FROM apps WHERE draft=0 ORDER BY updated_at DESC').all();
     return page(req, res, 'index.html', { title: 'RAZ Store — Apps That Matter', description: 'Apps That Matter : mes applications Android et web, vérifiées, signées et analysées par antivirus avant d’arriver chez vous.', path: '/',
-    body: `<h1>Apps That Matter</h1><ul>${list.map(a => `<li><a href="/app/${a.id}">${escHtml(a.name)}</a> — ${escHtml(summary(a))}</li>`).join('')}</ul>`,
+    body: `<h1>Apps That <em class="grad">Matter</em></h1><ul>${list.map(a => `<li><a href="/app/${a.id}">${escHtml(a.name)}</a> — ${escHtml(summary(a))}</li>`).join('')}</ul>`,
     ld: { '@context': 'https://schema.org', '@type': 'WebSite', name: 'RAZ Store', alternateName: 'Apps That Matter', url: originOf(req) + '/' } }); }
   if (SPA[p]) return page(req, res, 'index.html', { title: SPA[p][0], description: SPA[p][1], path: p, noindex: CLOUD && p === '/hors-ligne' });
   if (p === '/admin') return page(req, res, 'admin.html', { title: 'Admin — RAZ Store', description: '', path: p, noindex: true });

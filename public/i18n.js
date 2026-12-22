@@ -3,7 +3,7 @@
 const I18N = {
   fr: { _name: 'Français', _locale: 'fr-FR',
     navApps: 'Apps', navSecurity: 'Sécurité', footerKey: 'Clé publique de signature',
-    heroA: 'Apps That Matter', heroB: '',
+    heroA: 'Apps That <em class="grad">Matter</em>', heroB: '',
     factApps: n => `<b>${n}</b> app${n > 1 ? 's' : ''}`, factDl: n => `<b>${n}</b> téléchargement${n > 1 ? 's' : ''}`,
     factSigned: 'Signées <b>Ed25519</b>', factScan: 'Scannées par <b>70+ antivirus</b>', factTracker: '<b>0</b> tracker',
     all: 'Tout', search: 'Rechercher', searchLabel: 'Rechercher une app', categories: 'Catégories', noResult: 'Aucun résultat.', soon: 'Les premières apps arrivent bientôt.',
@@ -39,7 +39,7 @@ const I18N = {
 
   en: { _name: 'English', _locale: 'en-GB',
     navApps: 'Apps', navSecurity: 'Security', footerKey: 'Public signing key',
-    heroA: 'Apps That Matter', heroB: '',
+    heroA: 'Apps That <em class="grad">Matter</em>', heroB: '',
     factApps: n => `<b>${n}</b> app${n > 1 ? 's' : ''}`, factDl: n => `<b>${n}</b> download${n > 1 ? 's' : ''}`,
     factSigned: 'Signed with <b>Ed25519</b>', factScan: 'Scanned by <b>70+ antivirus engines</b>', factTracker: '<b>0</b> trackers',
     all: 'All', search: 'Search', searchLabel: 'Search for an app', categories: 'Categories', noResult: 'No results.', soon: 'The first apps are coming soon.',
@@ -75,7 +75,7 @@ const I18N = {
 
   mg: { _name: 'Malagasy', _locale: 'mg',
     navApps: 'Fampiharana', navSecurity: 'Fiarovana', footerKey: 'Fanalahidy ampahibemaso',
-    heroA: 'Apps That Matter', heroB: '',
+    heroA: 'Apps That <em class="grad">Matter</em>', heroB: '',
     factApps: n => `fampiharana <b>${n}</b>`, factDl: n => `fampidinana <b>${n}</b>`,
     factSigned: 'Voasonia <b>Ed25519</b>', factScan: 'Nojerena <b>antivirus 70 mahery</b>', factTracker: 'Mpanara-maso <b>0</b>',
     all: 'Rehetra', search: 'Hikaroka', searchLabel: 'Hikaroka fampiharana', categories: 'Sokajy', noResult: 'Tsy misy valiny.', soon: 'Ho avy tsy ho ela ireo fampiharana voalohany.',
