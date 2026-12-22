@@ -16,7 +16,10 @@ const myPlatform = (() => { const u = navigator.userAgent; return /Android/i.tes
 const isMobile = /Android|iPhone|iPad/i.test(navigator.userAgent);
 const bestBuild = builds => builds.find(b => b.platform === myPlatform) || builds.find(b => b.platform === 'Web') || builds[0];
 function toast(msg) { const t = document.createElement('div'); t.className = 'toast'; t.setAttribute('role', 'status'); t.textContent = msg; document.body.append(t); setTimeout(() => t.remove(), 2800); }
+// Données déjà intégrées à la page par le serveur : servies sans requête, une seule fois
+const BOOT = (() => { try { return JSON.parse(document.getElementById('boot')?.textContent || '{}'); } catch { return {}; } })();
 async function api(url, opts = {}) {
+  if (!opts.method && BOOT[url]) { const d = BOOT[url]; delete BOOT[url]; return typeof LANG === 'undefined' || /^\/api\/admin/.test(url) ? d : localize(d); }
   if (opts.json) { opts.body = JSON.stringify(opts.json); opts.headers = { 'Content-Type': 'application/json' }; delete opts.json; }
   const r = await fetch(url, { credentials: 'same-origin', ...opts });
   const data = await r.json().catch(() => ({}));

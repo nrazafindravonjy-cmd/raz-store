@@ -488,8 +488,10 @@ const on = (method, pattern, fn) => routes.push({ method, re: new RegExp('^' + p
 const qs = req => new URL(req.url, 'http://x').searchParams;
 const betaOk = (a, req) => !!a.beta_token && qs(req).get('beta') === a.beta_token;
 
-on('GET', '/api/config', (req, res) => json(res, 200, { vapidKey: VAPID.publicKey, email: !!(SMTP_URL && MAIL_FROM), cloud: CLOUD }));
-on('GET', '/api/apps', async (req, res) => json(res, 200, await Promise.all((await q('SELECT * FROM apps WHERE draft=0 ORDER BY updated_at DESC').all()).map(a => pubApp(a)))));
+const configOf = () => ({ vapidKey: VAPID.publicKey, email: !!(SMTP_URL && MAIL_FROM), cloud: CLOUD });
+const publicApps = async () => Promise.all((await q('SELECT * FROM apps WHERE draft=0 ORDER BY updated_at DESC').all()).map(a => pubApp(a)));
+on('GET', '/api/config', (req, res) => json(res, 200, configOf()));
+on('GET', '/api/apps', async (req, res) => json(res, 200, await publicApps()));
 on('GET', '/api/apps/:id', async (req, res, id) => {
   const a = await getApp(id); if (!await canSee(a, req)) return json(res, 404, { error: 'App introuvable' });
   const reviews = await q("SELECT stars, comment, reply, reply_at replyAt, created_at createdAt FROM reviews WHERE app_id=? AND approved=1 AND comment<>'' ORDER BY created_at DESC LIMIT 30").all(id);
@@ -1039,6 +1041,7 @@ function page(req, res, file, meta) {
     `<meta property="og:url" content="${escHtml(o + self)}">`, `<meta property="og:image" content="${escHtml(o + (meta.image || '/icon-512.png'))}">`,
     meta.noindex ? '<meta name="robots" content="noindex">' : '', meta.feed ? `<link rel="alternate" type="application/atom+xml" href="${meta.feed}">` : '',
     `<meta name="twitter:card" content="summary">`, meta.ld ? ldJson(meta.ld) : ''].join('\n'))
+    .replace('</head>', meta.boot ? `<script type="application/json" id="boot">${JSON.stringify(meta.boot).replace(/</g, '\\u003c')}</script>\n</head>` : '</head>')
     .replace('<main class="wrap" id="view"></main>', `<main class="wrap" id="view">${meta.body || ''}</main>`); // lisible sans JavaScript (moteurs de recherche), remplacé par l'app au chargement
   res.writeHead(meta.status || 200, { ...HEADERS, 'Content-Type': MIME['.html'], 'Cache-Control': 'no-cache' }); res.end(html);
 }
@@ -1069,11 +1072,12 @@ const SPA = { '/idees': ['Idées — RAZ Store', 'Proposez l’app dont vous ave
   '/mentions-legales': ['', ''], '/confidentialite': ['', ''], '/conditions': ['', ''],
   '/hors-ligne': ['Pack hors-ligne — RAZ Store', 'Téléchargez plusieurs apps en un fichier et vérifiez un fichier reçu, même sans internet.'] };
 async function serveStatic(req, res, p) {
+  const meta0 = {};
   const m = p.match(/^\/app\/([a-f0-9]{12})$/);
   const lg = LANGS.includes(qs(req).get('lang')) ? qs(req).get('lang') : 'fr', L = S(lg);
   if (m) { const a = await getApp(m[1]); return await canSee(a, req) ? appPage(req, res, a, p) : page(req, res, 'index.html', { title: L.appNotFound + ' — RAZ Store', description: '', path: p, status: 404, noindex: true }); }
-  if (p === '/') { const list = (await q('SELECT id, name, tagline, description, i18n FROM apps WHERE draft=0 ORDER BY updated_at DESC').all()).map(a => loc(a, lg));
-    return page(req, res, 'index.html', { title: 'RAZ Store — Apps That Matter', description: L.homeD, path: '/',
+  if (p === '/') { meta0.boot = { '/api/config': configOf(), '/api/apps': await publicApps() }; const list = (await q('SELECT id, name, tagline, description, i18n FROM apps WHERE draft=0 ORDER BY updated_at DESC').all()).map(a => loc(a, lg));
+    return page(req, res, 'index.html', { boot: meta0.boot, title: 'RAZ Store — Apps That Matter', description: L.homeD, path: '/',
     body: `<h1>Apps That <em class="grad">Matter</em></h1><ul>${list.map(a => `<li><a href="${langUrl('/app/' + a.id, lg)}">${escHtml(a.name)}</a> — ${escHtml(summary(a))}</li>`).join('')}</ul>`,
     ld: { '@context': 'https://schema.org', '@type': 'WebSite', name: 'RAZ Store', alternateName: 'Apps That Matter', url: originOf(req) + '/' } }); }
   if (p === '/bientot') { res.writeHead(301, { Location: '/idees' }); return res.end(); }
@@ -1095,6 +1099,23 @@ async function serveStatic(req, res, p) {
   sendFile(res, fp, MIME[path.extname(fp)] || 'application/octet-stream', cache);
 }
 
+// Réponses publiques mises en cache par le CDN de Vercel (au plus près du visiteur), jamais pour l'admin connecté.
+// Le navigateur revalide toujours (no-cache) ; le CDN garde la page 60 s et la ressert pendant qu'il la rafraîchit.
+const EDGE_PAGES = /^\/(?:|app\/[a-f0-9]{12}|idees|dev|transparence|mentions-legales|confidentialite|conditions|sitemap\.xml|robots\.txt|api\/(?:apps|config|developer|ledger|public-key))$/;
+const EDGE_FOREVER = /^\/(?:shot\/[a-f0-9]{12}|icon\/[a-f0-9]{12})$/;
+function edgeCache(req, res, pathname) {
+  if (!CLOUD || !['GET', 'HEAD'].includes(req.method) || cookie(req).sid || qs(req).has('beta')) return;
+  const forever = EDGE_FOREVER.test(pathname) && (pathname.startsWith('/shot/') || qs(req).has('v'));
+  if (!forever && !EDGE_PAGES.test(pathname)) return;
+  const write = res.writeHead.bind(res);
+  res.writeHead = (code, ...rest) => {
+    const h = rest.find(x => x && typeof x === 'object') || {};
+    if (code === 200 && !h['Set-Cookie'] && !res.getHeader('Set-Cookie'))
+      res.setHeader('Vercel-CDN-Cache-Control', forever ? 'max-age=31536000, immutable' : 'max-age=60, stale-while-revalidate=86400');
+    if (code === 200 && forever) h['Cache-Control'] = 'public, max-age=31536000, immutable';
+    return write(code, ...rest);
+  };
+}
 async function handler(req, res) {
   // Adresse *.vercel.app : redirection permanente vers le domaine public (sauf la tâche planifiée)
   const h0 = String(req.headers.host || '').toLowerCase();
@@ -1106,6 +1127,7 @@ async function handler(req, res) {
     if (await limited(req, 'all', 600, 60e3)) return json(res, 429, { error: 'Trop de requêtes' });
     goLive().catch(e => console.error(e)); // publications programmées arrivées à échéance
     const { pathname } = new URL(req.url, 'http://localhost');
+    edgeCache(req, res, pathname);
     const host = String(req.headers.host || '').toLowerCase().replace(/:\d+$/, '');
     if (WEBAPP_HOST && host === WEBAPP_HOST) {
       const m = pathname.match(/^\/play\/([^/]+)(?:\/(.*))?$/);

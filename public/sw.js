@@ -1,6 +1,6 @@
 // Service worker : store consultable hors ligne, page de vérification hors ligne, notifications de mise à jour.
-const CACHE = 'raz-v27';
-const SHELL = ['/', '/hors-ligne', '/style.css', '/i18n.js', '/i18n2.js', '/qr.js', '/common.js', '/app.js', '/legal.js', '/fonts/BodoniModa.ttf', '/icon-192.png', '/manifest.webmanifest', '/api/hashes'];
+const CACHE = 'raz-v28';
+const SHELL = ['/', '/hors-ligne', '/style.css', '/i18n.js', '/i18n2.js', '/qr.js', '/common.js', '/app.js', '/legal.js', '/fonts/BodoniModa.woff2', '/icon-192.png', '/manifest.webmanifest', '/api/hashes'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {
