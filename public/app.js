@@ -317,7 +317,7 @@ async function powSolve(c, bits) { // cherche un nombre dont l'empreinte SHA-256
 async function ideasPage() {
   if (location.pathname === '/bientot') history.replaceState(null, '', '/idees');
   // titre affiché tout de suite, pendant que les jetons du visiteur arrivent
-  view.innerHTML = `<section class="ideas-hero"><div><p class="eyebrow">&nbsp;</p><h1>${T.ideasH}</h1><p class="desc">${T.ideasLead}</p></div></section><section class="game-bar sk"></section>`;
+  view.innerHTML = `<section class="ideas-hero"><div><h1>${T.ideasH}</h1><p class="desc">${T.ideasLead}</p></div></section><section class="game-bar sk"></section>`;
   let st = await api('/api/ideas');
   const season = () => { const end = new Date(st.season.endsAt), start = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth() - 3, 1));
     return { days: Math.max(1, Math.ceil((end - Date.now()) / 864e5)), pct: Math.min(100, Math.max(2, (Date.now() - start) / (end - start) * 100)) }; };
@@ -357,7 +357,7 @@ async function ideasPage() {
     const open = st.ideas.filter(i => i.stage === 'open'), top = open[0]?.score || 0, podium = open.filter(i => i.score > 0).slice(0, 3), rest = open.slice(podium.length);
     const by = s => st.ideas.filter(i => i.stage === s), won = by('released').some(i => i.proposedByMe), se = season();
     const sec = (title, list, cls = 'ideas-grid', rank) => list.length ? `<section class="ideas-sec"><h2>${title}</h2><div class="${cls}">${list.map((i, k) => card(i, rank ? rank + k : 0, top)).join('')}</div></section>` : '';
-    view.innerHTML = `<section class="ideas-hero"><div><p class="eyebrow">${T.seasonOf(st.season.id.replace('-T', ' · T'))}</p><h1>${T.ideasH}</h1><p class="desc">${T.ideasLead}</p></div>
+    view.innerHTML = `<section class="ideas-hero"><div><h1>${T.ideasH}</h1><p class="desc">${T.ideasLead}</p></div>
         <ol class="how">${[[T.how1, T.how1t], [T.how2, T.how2t], [T.how3, T.how3t]].map(([h, t], k) => `<li><span>${k + 1}</span><div><b>${h}</b><small>${t}</small></div></li>`).join('')}</ol></section>
       ${won ? `<p class="banner win">${T.youWon}</p>` : ''}
       <section class="game-bar">
