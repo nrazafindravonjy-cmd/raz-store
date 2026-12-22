@@ -653,7 +653,8 @@ on('POST', '/api/upcoming/:id/interest', async (req, res, id) => {
   json(res, 200, { mine: !had, votes: (await q('SELECT COUNT(*) n FROM interest WHERE upcoming_id=?').get(id)).n });
 });
 // Page développeur et journal public
-on('GET', '/api/developer', async (req, res) => json(res, 200, { ...JSON.parse(await setting('developer') || '{}'), keyFingerprint, ledgerHead: await q('SELECT seq, hash FROM ledger ORDER BY seq DESC LIMIT 1').get() || null }));
+const devInfo = async () => ({ ...JSON.parse(await setting('developer') || '{}'), keyFingerprint, ledgerHead: await q('SELECT seq, hash FROM ledger ORDER BY seq DESC LIMIT 1').get() || null });
+on('GET', '/api/developer', async (req, res) => json(res, 200, await devInfo()));
 on('GET', '/api/ledger', async (req, res) => json(res, 200, (await q('SELECT seq, t, event, data, prev, hash, sig FROM ledger ORDER BY seq DESC LIMIT 500').all()).map(l => ({ ...l, data: JSON.parse(l.data) }))));
 
 on('GET', '/dev-photo', async (req, res) => {
@@ -1088,7 +1089,7 @@ async function serveStatic(req, res, p) {
     body: `<h1>Apps That <em class="grad">Matter</em></h1><ul>${list.map(a => `<li><a href="${langUrl('/app/' + a.id, lg)}">${escHtml(a.name)}</a> — ${escHtml(summary(a))}</li>`).join('')}</ul>`,
     ld: { '@context': 'https://schema.org', '@type': 'WebSite', name: 'RAZ Store', alternateName: 'Apps That Matter', url: originOf(req) + '/' } }); }
   if (p === '/bientot') { res.writeHead(301, { Location: '/idees' }); return res.end(); }
-  if (SPA[p]) return page(req, res, 'index.html', { title: L.spa[p][0] + ' — RAZ Store', description: L.spa[p][1], path: p, noindex: CLOUD && p === '/hors-ligne' });
+  if (SPA[p]) return page(req, res, 'index.html', { boot: p === '/dev' ? { '/api/config': configOf(), '/api/developer': await devInfo(), '/api/apps': await publicApps() } : { '/api/config': configOf() }, title: L.spa[p][0] + ' — RAZ Store', description: L.spa[p][1], path: p, noindex: CLOUD && p === '/hors-ligne' });
   if (p === '/admin') return page(req, res, 'admin.html', { title: 'Admin — RAZ Store', description: '', path: p, noindex: true });
   if (p === '/robots.txt') { res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end(`User-agent: *\nDisallow: /admin\nDisallow: /api/\nDisallow: /download/\nDisallow: /play/\nDisallow: /bundle\nSitemap: ${originOf(req)}/sitemap.xml\n`); }
   if (p === '/sitemap.xml') {
