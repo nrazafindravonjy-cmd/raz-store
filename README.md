@@ -50,3 +50,8 @@ Le serveur passe en **mode cloud** dès que `TURSO_DATABASE_URL` est défini : l
 4. Publiez chaque version dans une release d'un dépôt **public**, puis collez le lien du fichier dans l'admin et cliquez sur « Analyser ».
 
 Limites : Vercel Hobby est réservé à un usage non commercial, chaque requête est limitée à 4,5 Mo (les captures partent donc une par une), la tâche planifiée ne tourne qu'une fois par jour (les publications programmées sont aussi déclenchées par les visites) et le pack hors ligne est désactivé. Les fichiers GitHub doivent faire moins de 2 Gio.
+
+## Sauvegarde GitHub chiffrée (hebdomadaire)
+Variables Vercel : `BACKUP_GITHUB_REPO` (ex. `moi/raz-store-backups`, dépôt **privé**) et `BACKUP_GITHUB_TOKEN` (jeton « fine-grained » limité à ce dépôt, permission *Contents : Read and write*).
+Chaque semaine, la base est chiffrée (AES-256-GCM, clé dérivée de `STORE_SALT`) et envoyée dans `backups/` ; les 8 dernières sont gardées.
+Pour relire une sauvegarde : `STORE_SALT=… node scripts/decrypt-backup.js store-AAAA-MM-JJ.json.gz.enc > store.json`.

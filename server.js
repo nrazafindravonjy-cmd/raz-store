@@ -31,13 +31,14 @@ const S3 = env.BACKUP_S3_ENDPOINT ? { endpoint: env.BACKUP_S3_ENDPOINT, bucket: 
   accessKey: env.BACKUP_S3_ACCESS_KEY, secretKey: env.BACKUP_S3_SECRET_KEY } : null;
 const SMTP_URL = env.SMTP_URL || '', MAIL_FROM = env.MAIL_FROM || '', ADMIN_EMAIL = env.ADMIN_EMAIL || '';
 const TG = env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID ? { token: env.TELEGRAM_BOT_TOKEN, chat: env.TELEGRAM_CHAT_ID } : null;
+const GH_BACKUP = /^[\w.-]+\/[\w.-]+$/.test(env.BACKUP_GITHUB_REPO || '') && env.BACKUP_GITHUB_TOKEN ? { repo: env.BACKUP_GITHUB_REPO, token: env.BACKUP_GITHUB_TOKEN } : null;
 const GH_SECRET = env.GITHUB_WEBHOOK_SECRET || '', GH_TOKEN = env.GITHUB_TOKEN || '';
 const CRON_SECRET = env.CRON_SECRET || '';
 const MAX_APP = 300 * 1024 * 1024, SHOT_LANG = v => LANGS.includes(v) ? v : null, MAX_VIDEO = 100 * 1024 * 1024, MAX_ICON = 1024 * 1024, MAX_SHOT = 3 * 1024 * 1024, MAX_SHOTS = 24;
 const MAX_FORM = CLOUD ? 4 * 1024 * 1024 : MAX_ICON + MAX_SHOTS * MAX_SHOT + 65536; // Vercel limite une requête à 4,5 Mo
 const SECURE_COOKIE = env.NODE_ENV === 'production' || CLOUD;
 const RESERVED = new Set(['api', 'app', 'admin', 'play', 'download', 'icon', 'shot', 'video', 'dev', 'bientot', 'transparence', 'hors-ligne', 'bundle',
-  'confirm', 'unsub', 'dev-photo', 'idees', 'hooks', 'sitemap.xml', 'robots.txt', 'sw.js', 'fonts', 'feed']);
+  'confirm', 'unsub', 'dev-photo', 'idees', 'mentions-legales', 'confidentialite', 'conditions', 'hooks', 'sitemap.xml', 'robots.txt', 'sw.js', 'fonts', 'feed']);
 // Fichiers autorisés comme source externe : uniquement les releases GitHub (évite qu'on fasse appeler n'importe quelle adresse au serveur)
 const GH_ORIGIN = env.NODE_ENV === 'test' && env.TEST_RELEASE_ORIGIN || 'https://github.com'; // remplaçable uniquement pendant les tests
 const GH_RELEASE = new RegExp('^' + GH_ORIGIN.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&') + '\\/[\\w.-]+\\/[\\w.-]+\\/releases\\/download\\/[^?#]+$');
@@ -69,6 +70,8 @@ CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, t TEXT, action TEXT, de
 CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT);
 CREATE TABLE IF NOT EXISTS ideas(id TEXT PRIMARY KEY, title TEXT, pitch TEXT, author TEXT, stage TEXT DEFAULT 'pending', app_id TEXT, proposer TEXT, created_at TEXT, updated_at TEXT);
 CREATE TABLE IF NOT EXISTS idea_votes(idea_id TEXT REFERENCES ideas(id) ON DELETE CASCADE, voter TEXT, week TEXT, season TEXT, n INTEGER DEFAULT 0, PRIMARY KEY(idea_id, voter, week));
+CREATE TABLE IF NOT EXISTS visits(day TEXT, kind TEXT, key TEXT, n INTEGER DEFAULT 0, PRIMARY KEY(day, kind, key));
+CREATE TABLE IF NOT EXISTS visitors(day TEXT, h TEXT, PRIMARY KEY(day, h));
 CREATE TABLE IF NOT EXISTS upcoming(id TEXT PRIMARY KEY, name TEXT, tagline TEXT, eta TEXT, created_at TEXT);
 CREATE TABLE IF NOT EXISTS interest(upcoming_id TEXT REFERENCES upcoming(id) ON DELETE CASCADE, voter TEXT, PRIMARY KEY(upcoming_id, voter));
 CREATE TABLE IF NOT EXISTS subs(id TEXT PRIMARY KEY, app_id TEXT REFERENCES apps(id) ON DELETE CASCADE, kind TEXT, target TEXT, keys TEXT,
@@ -277,6 +280,17 @@ async function pubApp(a, { full = false, beta = false, admin = false } = {}) {
 const UA_DEVICE = ua => /Android/i.test(ua) ? 'Android' : /iPhone|iPad/i.test(ua) ? 'iOS' : /Windows/i.test(ua) ? 'Windows' : /Macintosh/i.test(ua) ? 'macOS' : /Linux/i.test(ua) ? 'Linux' : 'Autre';
 const countryOf = req => { const v = req.headers['x-vercel-ip-country']; if (/^[A-Z]{2}$/.test(v || '')) return v;
   const m = String(req.headers['accept-language'] || '').match(/^[a-z]{2,3}-([A-Z]{2})/i); return m ? m[1].toUpperCase() : '??'; };
+// Mesure d'audience sans cookie : totaux par jour ; l'empreinte du visiteur (IP + navigateur + jour, avec clé secrète) est effacée chaque jour
+const BOT = /bot|crawl|spider|slurp|preview|facebookexternalhit|headless|lighthouse|python|curl|wget/i;
+async function countVisit(req, b) {
+  const ua = String(req.headers['user-agent'] || ''); if (BOT.test(ua) || b.wd) return;
+  const d = today(), p = String(b.p || '/').replace(/\?.*$/, '').slice(0, 80), add = (k, v) => q('INSERT INTO visits(day,kind,key,n) VALUES(?,?,?,1) ON CONFLICT(day,kind,key) DO UPDATE SET n=n+1').run(d, k, String(v).slice(0, 80));
+  let ref = '(direct)'; try { const h = new URL(String(b.r || '')).hostname.replace(/^www\./, ''); if (h && h !== new URL(ORIGIN()).hostname) ref = h; } catch {}
+  const h = crypto.createHmac('sha256', SALT).update(d + '|' + ipOf(req) + '|' + ua).digest('hex').slice(0, 24);
+  const fresh = (await q('INSERT OR IGNORE INTO visitors(day,h) VALUES(?,?)').run(d, h)).changes;
+  await Promise.all([add('pv', ''), add('path', p), fresh && add('uv', ''), fresh && add('ref', ref), fresh && add('country', countryOf(req)), fresh && add('device', UA_DEVICE(ua)),
+    fresh && LANGS.includes(b.l) && add('lang', b.l)].filter(Boolean));
+}
 async function countDownload(req, appId) {
   const d = today(), dim = 'INSERT INTO dims(app_id,day,kind,key,n) VALUES(?,?,?,?,1) ON CONFLICT(app_id,day,kind,key) DO UPDATE SET n=n+1';
   await Promise.all([q('UPDATE apps SET downloads=downloads+1 WHERE id=?').run(appId),
@@ -292,21 +306,21 @@ const STR = {
     confirmed: 'Abonnement confirmé', confirmedT: 'Vous recevrez un email à chaque nouvelle version.', badLink: 'Lien invalide', badLinkT: 'Ce lien a expiré.',
     unsubbed: 'Désabonné', unsubbedT: 'Vous ne recevrez plus d’emails pour cette app.', back: 'Retour au store', notFound: 'Introuvable', appNotFound: 'App introuvable',
     homeD: 'Apps That Matter : mes applications Android et web, vérifiées, signées et analysées par antivirus avant d’arriver chez vous.', dl: n => `Téléchargez ${n}, vérifiée et signée.`, browser: 'Navigateur web',
-    spa: { '/idees': ['Idées', 'Proposez l’app dont vous avez besoin et misez vos jetons sur les idées des autres : la gagnante de la saison sera construite.'], '/dev': ['Le développeur', 'Qui publie ces applications, et comment vérifier que ce sont bien les miennes.'],
+    spa: { '/mentions-legales': ['Mentions légales', 'Éditeur, contact et hébergement de RAZ Store.'], '/confidentialite': ['Confidentialité', 'Les données collectées par RAZ Store, pourquoi, et comment exercer vos droits.'], '/conditions': ['Conditions d’utilisation', 'Règles d’utilisation de RAZ Store, des avis et du jeu des idées.'], '/idees': ['Idées', 'Proposez l’app dont vous avez besoin et misez vos jetons sur les idées des autres : la gagnante de la saison sera construite.'], '/dev': ['Le développeur', 'Qui publie ces applications, et comment vérifier que ce sont bien les miennes.'],
       '/transparence': ['Journal public', 'Chaque publication et chaque retrait, horodatés, chaînés et signés.'], '/hors-ligne': ['Pack hors-ligne', 'Téléchargez plusieurs apps en un fichier et vérifiez un fichier reçu, même sans internet.'] } },
   en: { avail: t => `${t} is available`, availLong: t => `${t} is available on RAZ Store.`, newVer: 'New version available', unsub: 'Unsubscribe',
     confirmSubj: n => `Confirm your subscription to ${n}`, confirmText: (n, u) => `To get an email for every new version of ${n}, confirm here:\n${u}\n\nIf you didn't ask for this, ignore this message.`,
     confirmed: 'Subscription confirmed', confirmedT: 'You will get an email for every new version.', badLink: 'Invalid link', badLinkT: 'This link has expired.',
     unsubbed: 'Unsubscribed', unsubbedT: 'You will no longer get emails for this app.', back: 'Back to the store', notFound: 'Not found', appNotFound: 'App not found',
     homeD: 'Apps That Matter: my Android and web apps, verified, signed and scanned by antivirus before they reach you.', dl: n => `Download ${n}, verified and signed.`, browser: 'Web browser',
-    spa: { '/idees': ['Ideas', 'Suggest the app you need and bet your tokens on other people’s ideas: the season’s winner gets built.'], '/dev': ['The developer', 'Who publishes these apps, and how to check they really are mine.'],
+    spa: { '/mentions-legales': ['Legal notice', 'Publisher, contact and hosting of RAZ Store.'], '/confidentialite': ['Privacy', 'The data RAZ Store collects, why, and how to exercise your rights.'], '/conditions': ['Terms of use', 'Rules for using RAZ Store, reviews and the ideas game.'], '/idees': ['Ideas', 'Suggest the app you need and bet your tokens on other people’s ideas: the season’s winner gets built.'], '/dev': ['The developer', 'Who publishes these apps, and how to check they really are mine.'],
       '/transparence': ['Public log', 'Every release and every removal, timestamped, chained and signed.'], '/hors-ligne': ['Offline pack', 'Download several apps in one file and check a file you received, even without internet.'] } },
   mg: { avail: t => `Efa misy i ${t}`, availLong: t => `Efa misy ao amin'ny RAZ Store i ${t}.`, newVer: 'Misy dikan-teny vaovao', unsub: 'Hiala amin’ny famandrihana',
     confirmSubj: n => `Hamafiso ny famandrihanao an'i ${n}`, confirmText: (n, u) => `Mba handraisana mailaka isaky ny misy dikan-teny vaovaon'i ${n}, hamafiso eto:\n${u}\n\nRaha tsy nangataka ianao dia aza raharahiana ity hafatra ity.`,
     confirmed: 'Voamafy ny famandrihana', confirmedT: 'Handray mailaka ianao isaky ny misy dikan-teny vaovao.', badLink: 'Rohy tsy mety', badLinkT: 'Lany daty ity rohy ity.',
     unsubbed: 'Nialanao ny famandrihana', unsubbedT: 'Tsy handray mailaka momba ity fampiharana ity intsony ianao.', back: 'Hiverina amin’ny store', notFound: 'Tsy hita', appNotFound: 'Tsy hita ny fampiharana',
     homeD: 'Apps That Matter: ireo fampiharana Android sy web noforoniko, voamarina, voasonia ary nojerena antivirus alohan’ny hahatongavany aminao.', dl: n => `Ampidino i ${n}, voamarina sy voasonia.`, browser: 'Navigateur web',
-    spa: { '/idees': ['Hevitra', 'Atolory ny fampiharana ilainao ary apetraho amin’ny hevitry ny hafa ny jetonao: ny mpandresy amin’ny vanim-potoana no hamboarina.'], '/dev': ['Ny mpamorona', 'Iza no mamoaka ireo fampiharana ireo, ary ahoana no hanamarinana fa ahy tokoa izy ireo.'],
+    spa: { '/mentions-legales': ['Fampahafantarana ara-dalàna', 'Mpamoaka, fifandraisana ary fampiantranoana ny RAZ Store.'], '/confidentialite': ['Fiarovana ny angona', 'Ny angona angonin’ny RAZ Store, ny antony, ary ny fomba hampiharana ny zonao.'], '/conditions': ['Fepetra fampiasana', 'Fitsipika amin’ny fampiasana ny RAZ Store, ny hevitra ary ny lalao hevitra.'], '/idees': ['Hevitra', 'Atolory ny fampiharana ilainao ary apetraho amin’ny hevitry ny hafa ny jetonao: ny mpandresy amin’ny vanim-potoana no hamboarina.'], '/dev': ['Ny mpamorona', 'Iza no mamoaka ireo fampiharana ireo, ary ahoana no hanamarinana fa ahy tokoa izy ireo.'],
       '/transparence': ['Diary ho an’ny daholobe', 'Ny famoahana sy fanesorana rehetra, misy daty, mifamatotra ary voasonia.'], '/hors-ligne': ['Pack tsy misy internet', 'Ampidino rakitra iray misy fampiharana maromaro ary hamarino ny rakitra azonao, na tsy misy internet aza.'] } } };
 const S = l => STR[LANGS.includes(l) ? l : 'fr'];
 const loc = (a, l) => { const t = JSON.parse(a.i18n || '{}')[l] || {}; return { ...a, tagline: t.tagline || a.tagline, description: t.description || a.description }; };
@@ -344,6 +358,7 @@ async function goLive(force = false) {
 async function maintenance() {
   await q('DELETE FROM sessions WHERE expires<?').run(Date.now());
   await q('DELETE FROM hits WHERE t<?').run(Date.now() - 864e5);
+  await q('DELETE FROM visitors WHERE day<?').run(today());
   await q('DELETE FROM subs WHERE confirmed=0 AND created_at<?').run(new Date(Date.now() - 3 * 864e5).toISOString());
   for (const f of fs.readdirSync(path.join(DATA, 'tmp'))) { const fp = path.join(DATA, 'tmp', f); try { if (Date.now() - fs.statSync(fp).mtimeMs > 864e5) fs.rmSync(fp, { recursive: true, force: true }); } catch {} }
   for (const [k, v] of buckets) if (Date.now() - v[v.length - 1] > 3600e3) buckets.delete(k);
@@ -352,7 +367,23 @@ async function maintenance() {
     const due = await q(`SELECT * FROM versions WHERE scan_status IN ('pending','error','unconfigured') OR scanned_at < ? ORDER BY scanned_at LIMIT 4`).all(new Date(Date.now() - 864e5).toISOString());
     for (const v of due) await saveScan(v.id, v.url ? await scanVersion(v, v.scan_status !== 'pending').catch(() => ({ status: 'error' })) : await scan(v.sha256, v.scan_status === 'error' ? versionFile(v) : null));
   }
+  const lastGh = await setting('last_gh_backup');
+  if (GH_BACKUP && (!lastGh || Date.now() - Date.parse(lastGh) >= 6.5 * 864e5)) await githubBackup().catch(e => console.error('Sauvegarde GitHub :', e.message));
   if (!CLOUD && await setting('last_backup') !== today()) await dailyBackup().catch(e => { console.error('Sauvegarde :', e.message); alertAdmin('Échec de la sauvegarde : ' + e.message); });
+}
+// Sauvegarde hebdomadaire chiffrée vers un dépôt GitHub privé (AES-256-GCM, clé dérivée de STORE_SALT ; à relire avec scripts/decrypt-backup.js)
+async function githubBackup() {
+  const snap = await snapshotDb();
+  try {
+    const key = crypto.createHash('sha256').update('raz-backup:' + SALT).digest(), iv = crypto.randomBytes(12), c = crypto.createCipheriv('aes-256-gcm', key, iv);
+    const body = Buffer.concat([Buffer.from('RAZB1'), iv, c.update(zlib.gzipSync(fs.readFileSync(snap))), c.final(), c.getAuthTag()]);
+    const gh = (p, o = {}) => fetch(`https://api.github.com/repos/${GH_BACKUP.repo}/contents/${p}`, { ...o, headers: { Authorization: 'Bearer ' + GH_BACKUP.token, Accept: 'application/vnd.github+json', 'User-Agent': 'raz-store', ...(o.body ? { 'Content-Type': 'application/json' } : {}) } });
+    const name = `backups/store-${today()}.json.gz.enc`, put = await gh(name, { method: 'PUT', body: JSON.stringify({ message: 'Sauvegarde ' + today(), content: body.toString('base64') }) });
+    if (!put.ok && put.status !== 422) throw new Error(`GitHub ${put.status} : ${(await put.text()).slice(0, 200)}`);
+    const list = await gh('backups'); if (list.ok) for (const f of (await list.json()).filter(f => /^store-.*\.enc$/.test(f.name)).sort((a, b) => b.name.localeCompare(a.name)).slice(8))
+      await gh(f.path, { method: 'DELETE', body: JSON.stringify({ message: 'Ancienne sauvegarde retirée', sha: f.sha }) });
+    await setSetting('last_gh_backup', today());
+  } finally { fs.rmSync(snap, { force: true }); }
 }
 // Copie de la base en local (VACUUM INTO) ; en cloud, export JSON de toutes les tables
 async function snapshotDb() {
@@ -554,6 +585,7 @@ async function ideasState(me) {
   return { season: { id: season, endsAt: seasonEnd() }, tokens: TOKENS, tokensLeft: Math.max(0, TOKENS - used), lastWinner: win && +win.score ? { title: win.title, author: win.author, season: prevSeason() } : null,
     ideas: rows.map(i => ({ id: i.id, title: i.title, pitch: i.pitch, author: i.author || '', stage: i.stage, appId: i.app_id || null, score: +i.score, mine: +i.mine, proposedByMe: i.proposer === me })) };
 }
+on('POST', '/api/hit', async (req, res) => { const b = await readJson(req, 1024).catch(() => ({})); if (!await limited(req, 'hit', 60, 60e3)) await countVisit(req, b || {}); res.writeHead(204, HEADERS); res.end(); });
 on('GET', '/api/ideas', async (req, res) => json(res, 200, await ideasState(deviceOf(req, res))));
 on('GET', '/api/ideas/challenge', async (req, res) => { const c = Date.now().toString(36) + '.' + crypto.randomBytes(8).toString('hex'); json(res, 200, { c: c + '.' + powSign(c), bits: POW_BITS }); });
 on('POST', '/api/ideas', async (req, res) => {
@@ -563,6 +595,7 @@ on('POST', '/api/ideas', async (req, res) => {
   if (!sig || sig !== powSign(base) || Date.now() - parseInt(ts, 36) > 15 * 60e3) return json(res, 400, { error: 'Vérification expirée, réessayez' });
   if (leadingZeroBits(crypto.createHash('sha256').update(String(b.c) + ':' + String(b.nonce)).digest()) < POW_BITS) return json(res, 400, { error: 'Vérification incomplète, réessayez' });
   if (await limited(req, 'idea', 5, 24 * 3600e3, true)) return json(res, 429, { error: 'Vous avez déjà proposé plusieurs idées aujourd’hui. Revenez demain !' });
+  if (b.accept !== true) return json(res, 400, { error: 'Acceptez les règles du jeu pour envoyer une idée' });
   const title = clean(b.title, 60), pitch = clean(b.pitch, 400), author = clean(b.author, 30);
   if (title.length < 3 || pitch.length < 10) return json(res, 400, { error: 'Donnez un nom à l’idée et décrivez-la en une ou deux phrases' });
   if (/https?:\/\/|www\./i.test(title + pitch)) return json(res, 400, { error: 'Les liens ne sont pas acceptés' });
@@ -911,6 +944,8 @@ on('POST', '/api/admin/versions/:vid/rescan', async (req, res, vid) => {
   const v = await getVersion(vid); if (!v) return json(res, 404, { error: 'Version introuvable' });
   const s = await scanVersion(v); await saveScan(vid, s); json(res, 200, s);
 });
+on('POST', '/api/admin/shots/:sid', async (req, res, sid) => { const { lang } = await readJson(req, 256);
+  if (!isId(sid) || !(await q('UPDATE shots SET lang=? WHERE id=?').run(SHOT_LANG(lang), sid)).changes) return json(res, 404, { error: 'Capture introuvable' }); json(res, 200, { ok: true }); });
 on('DELETE', '/api/admin/shots/:sid', async (req, res, sid) => {
   const s = isId(sid) && await q('SELECT file FROM shots WHERE id=?').get(sid); if (!s) return json(res, 404, { error: 'Capture introuvable' });
   await q('DELETE FROM blobs WHERE k=?').run('shots/' + s.file); await q('DELETE FROM shots WHERE id=?').run(sid); json(res, 200, { ok: true });
@@ -957,15 +992,19 @@ on('GET', '/api/admin/stats', async (req, res) => {
   const dim = kind => q('SELECT key, SUM(n) n FROM dims WHERE kind=? AND day>=? GROUP BY key ORDER BY n DESC LIMIT 10').all(kind, since);
   json(res, 200, { days, apps: await q('SELECT a.name, COALESCE(SUM(d.n),0) n FROM apps a LEFT JOIN daily d ON d.app_id=a.id AND d.day>=? GROUP BY a.id ORDER BY n DESC').all(since),
     countries: await dim('country'), devices: await dim('device'),
+    visits: await (async () => { const v = async k => Object.fromEntries((await q('SELECT day, n FROM visits WHERE kind=? AND day>=?').all(k, since)).map(r => [r.day, r.n]));
+      const [pv, uv] = await Promise.all([v('pv'), v('uv')]), top = k => q('SELECT key, SUM(n) n FROM visits WHERE kind=? AND day>=? GROUP BY key ORDER BY n DESC LIMIT 10').all(k, since);
+      return { days: days.map(x => ({ day: x.day, pv: pv[x.day] || 0, uv: uv[x.day] || 0 })), pages: await top('path'), refs: await top('ref'), countries: await top('country'), langs: await top('lang'), devices: await top('device') }; })(),
     subscribers: (await q('SELECT COUNT(*) n FROM subs WHERE confirmed=1').get()).n,
     pending: (await q("SELECT COUNT(*) n FROM reviews WHERE approved=0 AND comment<>''").get()).n, reports: (await q('SELECT COUNT(*) n FROM reports WHERE handled=0').get()).n,
     ideas: (await q("SELECT COUNT(*) n FROM ideas WHERE stage='pending'").get()).n,
-    lastBackup: await setting('last_backup') || null, externalBackup: !!S3, cloud: CLOUD,
+    lastBackup: await setting('last_backup') || null, githubBackup: GH_BACKUP ? { repo: GH_BACKUP.repo, last: await setting('last_gh_backup') || null } : null, externalBackup: !!S3, cloud: CLOUD,
     integrations: { virustotal: !!VT_KEY, email: !!(SMTP_URL && MAIL_FROM), telegram: !!TG, adminEmail: !!(SMTP_URL && ADMIN_EMAIL), github: !!GH_SECRET, s3: !!S3 },
     githubHook: GH_SECRET ? `${originOf(req)}/hooks/github` : null });
 });
 on('GET', '/api/admin/audit', async (req, res) => json(res, 200, await q('SELECT t, action, detail, ip FROM audit ORDER BY id DESC LIMIT 300').all()));
 on('POST', '/api/admin/alert-test', async (req, res) => { await alertAdmin('Test des alertes : tout fonctionne ✅'); json(res, 200, { ok: true }); });
+on('POST', '/api/admin/backup/github', async (req, res) => { if (!GH_BACKUP) return json(res, 400, { error: 'Sauvegarde GitHub non configurée' }); await githubBackup(); await audit(req, 'sauvegarde GitHub'); json(res, 200, { ok: true, last: today() }); });
 on('GET', '/api/admin/backup', async (req, res) => {
   await audit(req, 'sauvegarde téléchargée'); const snap = await snapshotDb();
   res.writeHead(200, { ...HEADERS, 'Content-Type': 'application/gzip', 'Cache-Control': 'no-store', 'Content-Disposition': `attachment; filename="raz-store-${today()}.tar.gz"` });
@@ -1017,6 +1056,7 @@ async function appPage(req, res, a0, p) {
 const SPA = { '/idees': ['Idées — RAZ Store', 'Proposez l’app dont vous avez besoin et misez vos jetons sur les idées des autres : la gagnante de la saison sera construite.'],
   '/dev': ['Le développeur — RAZ Store', 'Qui publie ces applications, et comment vérifier que ce sont bien les miennes.'],
   '/transparence': ['Journal public — RAZ Store', 'Chaque publication et chaque retrait, horodatés, chaînés et signés.'],
+  '/mentions-legales': ['', ''], '/confidentialite': ['', ''], '/conditions': ['', ''],
   '/hors-ligne': ['Pack hors-ligne — RAZ Store', 'Téléchargez plusieurs apps en un fichier et vérifiez un fichier reçu, même sans internet.'] };
 async function serveStatic(req, res, p) {
   const m = p.match(/^\/app\/([a-f0-9]{12})$/);

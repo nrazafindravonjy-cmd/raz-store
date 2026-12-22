@@ -31,7 +31,7 @@ const zeros = buf => { let n = 0; for (const b of buf) { if (b === 0) { n += 8; 
 const solve = (c, bits) => { for (let i = 0; ; i++) if (zeros(crypto.createHash('sha256').update(c + ':' + i).digest()) >= bits) return i; };
 async function propose(b, idea) {
   const { c, bits } = (await b('/api/ideas/challenge')).body;
-  return b('/api/ideas', { method: 'POST', json: { ...idea, c, nonce: solve(c, bits) } });
+  return b('/api/ideas', { method: 'POST', json: { accept: true, ...idea, c, nonce: solve(c, bits) } });
 }
 
 before(async () => {

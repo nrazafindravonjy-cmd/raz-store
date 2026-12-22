@@ -409,3 +409,13 @@ details.more .menu button{all:unset;cursor:pointer;padding:12px 14px;border-radi
 dialog.sheet,dialog.lightbox{margin:auto}
 details.tr{border:1px solid var(--line);border-radius:18px;padding:14px 18px;margin:6px 0}details.tr summary{cursor:pointer;font-weight:600}details.tr[open] summary{margin-bottom:12px}
 .thumb{position:relative}.lang-tag{position:absolute;left:6px;bottom:6px;font-size:10px;font-weight:700;letter-spacing:.06em;background:rgba(0,0,0,.7);color:#fff;border-radius:6px;padding:2px 6px}
+/* Pages légales */
+.legal{max-width:760px;padding:32px 0 48px}.legal h1{font:700 clamp(34px,5vw,52px)/1.05 "Bodoni Moda",Georgia,serif;letter-spacing:-.03em;margin:18px 0 6px}
+.legal-nav{display:flex;flex-wrap:wrap;gap:8px}.legal-nav a{padding:8px 14px;border-radius:99px;background:var(--tint);color:var(--soft);font-size:14px;text-decoration:none}.legal-nav a[aria-current]{background:var(--ink);color:var(--bg)}
+.legal-body{margin-top:24px;line-height:1.7;color:var(--body)}.legal-body h2{font:700 24px/1.2 "Bodoni Moda",Georgia,serif;color:var(--ink);margin:32px 0 10px}.legal-body p,.legal-body li{margin-bottom:10px}.legal-body ul{padding-left:20px}.legal-body a{color:var(--accent)}
+.legal-body h2:target{scroll-margin-top:24px}
+.accept{display:flex;gap:10px;align-items:flex-start;font-size:13.5px;line-height:1.5;color:var(--body)}.accept input{margin-top:3px;flex:none}.accept a{color:var(--accent)}
+footer .links{flex-wrap:wrap}
+.shot-langs{display:grid;gap:14px}.shot-lang{border:1px solid var(--line);border-radius:18px;padding:14px 16px}.shot-lang h3{font-size:15px;margin-bottom:10px}.shot-lang h3 small{color:var(--soft);font-weight:400;margin-left:6px}
+.thumb select{position:absolute;left:4px;bottom:4px;font-size:11px;padding:2px 4px;border-radius:6px;max-width:calc(100% - 8px)}
+.thumb.add{display:grid;place-items:center;font-size:28px;color:var(--soft);border:1.5px dashed var(--line);border-radius:12px;cursor:pointer;min-height:120px;min-width:70px}.thumb.add:hover{color:var(--ink);border-color:var(--ink)}

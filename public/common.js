@@ -50,6 +50,7 @@ const ERR = {
   'Choisissez au moins une app': ['Choose at least one app', 'Misafidiana fampiharana iray farafahakeliny'],
   'Code incorrect ou expiré': ['Wrong or expired code', 'Kaody diso na lany daty'],
   'Donnez un nom à l’idée et décrivez-la en une ou deux phrases': ['Give the idea a name and describe it in one or two sentences', 'Omeo anarana ilay hevitra ary hazavao amin’ny fehezanteny iray na roa'],
+  'Acceptez les règles du jeu pour envoyer une idée': ['Accept the game rules to send an idea', 'Ekeo ny fitsipiky ny lalao vao mandefa hevitra'],
   'Doucement !': ['Slow down!', 'Moramora !'],
   'Formulaire invalide': ['Invalid form', 'Taratasy tsy mety'],
   'Introuvable': ['Not found', 'Tsy hita'],

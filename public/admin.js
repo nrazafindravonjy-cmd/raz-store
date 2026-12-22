@@ -67,13 +67,21 @@ const PANES = {
   stats(s) {
     const max = Math.max(1, ...s.days.map(d => d.n)), total = s.days.reduce((n, d) => n + d.n, 0), amax = Math.max(1, ...s.apps.map(a => a.n));
     const day = d => new Date(d + 'T12:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
-    $('#pane').innerHTML = `<h2>${total} téléchargement${total > 1 ? 's' : ''} sur 30 jours</h2>
+    const V = s.visits, vmax = Math.max(1, ...V.days.map(d => d.pv)), vu = V.days.reduce((n, d) => n + d.uv, 0), vp = V.days.reduce((n, d) => n + d.pv, 0);
+    const LN = { fr: 'Français', en: 'Anglais', mg: 'Malgache' }, region = k => k === '??' ? 'Inconnu' : (new Intl.DisplayNames(['fr'], { type: 'region' }).of(k) || k);
+    const block = (t, l, f = k => k) => { const m = Math.max(1, ...l.map(x => x.n)); return `<div><h2>${t}</h2><div class="bars small">${l.map(x => `<div><span>${esc(f(x.key))}</span><i data-w="${x.n / m * 100}"></i><span>${x.n}</span></div>`).join('') || '<p class="muted">Rien encore.</p>'}</div></div>`; };
+    const visitsHtml = `<h2>${vu} visiteur${vu > 1 ? 's' : ''} · ${vp} page${vp > 1 ? 's' : ''} vue${vp > 1 ? 's' : ''} sur 30 jours</h2>
+      <div class="chart" role="img" aria-label="Pages vues par jour">${V.days.map(d => `<div data-h="${d.pv / vmax * 100}" data-tip="${day(d.day)} : ${d.uv} visiteur(s), ${d.pv} page(s)"></div>`).join('')}</div>
+      <div class="axis"><span>${day(V.days[0].day)}</span><span>Aujourd'hui</span></div>
+      <div class="row mt">${block('Pages les plus vues', V.pages)}${block('Provenance', V.refs, k => k === '(direct)' ? 'Accès direct' : k)}</div>
+      <div class="row mt">${block('Pays', V.countries, region)}${block('Langue', V.langs, k => LN[k] || k)}${block('Appareil', V.devices)}</div><hr class="mt">`;
+    $('#pane').innerHTML = visitsHtml + `<h2>${total} téléchargement${total > 1 ? 's' : ''} sur 30 jours</h2>
       <div class="chart" role="img" aria-label="Téléchargements par jour sur 30 jours">${s.days.map(d => `<div data-h="${d.n / max * 100}" data-tip="${day(d.day)} : ${d.n}"></div>`).join('')}</div>
       <div class="axis"><span>${day(s.days[0].day)}</span><span>Aujourd'hui</span></div>
       <h2>Par app</h2><div class="bars">${s.apps.map(a => `<div><span>${esc(a.name)}</span><i data-w="${a.n / amax * 100}"></i><span>${a.n}</span></div>`).join('')}</div>
       <div class="row mt">${[['Par pays (langue du navigateur)', s.countries, k => k === '??' ? 'Inconnu' : (new Intl.DisplayNames(['fr'], { type: 'region' }).of(k) || k)], ['Par appareil', s.devices, k => k]].map(([t, l, f]) => {
         const m = Math.max(1, ...l.map(x => x.n)); return `<div><h2>${t}</h2><div class="bars small">${l.map(x => `<div><span>${esc(f(x.key))}</span><i data-w="${x.n / m * 100}"></i><span>${x.n}</span></div>`).join('') || '<p class="muted">Pas encore de données.</p>'}</div></div>`; }).join('')}</div>
-      <p class="muted mt">${s.subscribers} abonné${s.subscribers > 1 ? 's' : ''} aux notifications. Statistiques anonymes : aucune adresse IP n'est conservée.</p>`;
+      <p class="muted mt">${s.subscribers} abonné${s.subscribers > 1 ? 's' : ''} aux notifications. Statistiques anonymes, sans cookie : aucune adresse IP n'est conservée.</p>`;
     // tailles appliquées via le DOM : la CSP interdit les attributs style
     $('#pane').querySelectorAll('[data-h]').forEach(el => el.style.height = el.dataset.h + '%');
     $('#pane').querySelectorAll('[data-w]').forEach(el => el.style.width = el.dataset.w + '%');
@@ -132,11 +140,13 @@ const PANES = {
       <div class="form"><h2>Sauvegarde</h2>
       <p class="muted">Copie automatique de la base chaque jour${s.externalBackup ? ', avec archive complète envoyée vers le stockage externe' : ' (stockage externe non configuré : voir BACKUP_S3_* dans le README)'}.
       Dernière sauvegarde : ${s.lastBackup ? fmtDate(s.lastBackup) : 'aucune pour l’instant'}.</p>
-      <p><a class="btn ghost" href="/api/admin/backup" download>Télécharger une sauvegarde complète</a></p></div>
+      <p class="muted">${s.githubBackup ? `Sauvegarde chiffrée chaque semaine vers le dépôt privé <b>${esc(s.githubBackup.repo)}</b> (8 dernières gardées). Dernière : ${s.githubBackup.last ? fmtDate(s.githubBackup.last) : 'aucune pour l’instant'}.` : 'Sauvegarde GitHub non configurée : ajoutez BACKUP_GITHUB_REPO et BACKUP_GITHUB_TOKEN dans Vercel.'}</p>
+      <p><a class="btn ghost" href="/api/admin/backup" download>Télécharger une sauvegarde complète</a>${s.githubBackup ? ' <button class="btn ghost" id="ghB">Sauvegarder sur GitHub maintenant</button>' : ''}</p></div>
       <div class="form"><h2>Double authentification</h2>
       <p class="muted">${twofa ? 'Active : un code à 6 chiffres est demandé à chaque connexion.' : 'Inactive. Activez-la pour qu’un mot de passe volé ne suffise pas.'}</p>
       <div id="tf">${twofa ? `<label>Code actuel pour désactiver<input name="code" inputmode="numeric" maxlength="6"></label><p><button class="btn danger" id="off">Désactiver</button></p>`
         : '<p><button class="btn primary" id="setup">Activer</button></p>'}</div></div>`;
+    $('#ghB')?.addEventListener('click', () => act(() => api('/api/admin/backup/github', { method: 'POST' }), 'Sauvegarde envoyée sur GitHub'));
     $('#alertT')?.addEventListener('click', () => act(() => api('/api/admin/alert-test', { method: 'POST' }), 'Alerte envoyée'));
     $('#off')?.addEventListener('click', () => act(() => api('/api/admin/2fa/disable', { method: 'POST', json: { code: $('#tf input').value } }), 'Double authentification désactivée'));
     $('#setup')?.addEventListener('click', async () => {
@@ -150,6 +160,7 @@ const PANES = {
   },
 };
 
+const SHOT_LANGS = [['', 'Toutes les langues'], ['fr', 'Français'], ['en', 'Anglais'], ['mg', 'Malgache']];
 const FIELDS = cur => `
   <label>Nom<input name="name" maxlength="50" required value="${esc(cur?.name || '')}"></label>
   <label>Phrase d'accroche<input name="tagline" maxlength="90" placeholder="Ce que fait l'app, en une ligne" value="${esc(cur?.tagline || '')}"></label>
@@ -250,13 +261,28 @@ async function edit(id) {
     <h2 class="mt">Versions</h2><div class="list">${a.versions.map(v => `<div class="line"><div><b>${esc(v.platform)} ${esc(v.version)}</b>
       ${[...a.builds, ...a.betaBuilds].some(b => b.id === v.id) ? '<span class="badge">en ligne</span>' : ''}${v.channel === 'beta' ? ' <span class="pill">bêta</span>' : ''}${v.scheduled ? ` <span class="pill">programmée ${new Date(v.scheduled).toLocaleString('fr-FR')}</span>` : ''}<br><small>${fmtDate(v.createdAt)} · ${fmtSize(v.size)} · ${SCAN[v.scan.status] || '—'}</small></div>
       <button class="btn ghost small" data-scan="${v.id}">Re-scanner</button><button class="btn danger small" data-dv="${v.id}">Retirer</button></div>`).join('') || '<p class="muted">Aucune version.</p>'}</div>
-    ${a.shots.length ? `<h2>Captures</h2><div class="thumbs">${a.shots.map(s => `<div class="thumb"><img src="/shot/${s}" alt=""><span class="lang-tag">${({ fr: 'FR', en: 'EN', mg: 'MG' })[a.shotLangs?.[s]] || 'Toutes'}</span><button data-ds="${s}" aria-label="Supprimer">×</button></div>`).join('')}</div>` : ''}
+    <h2 class="mt">Captures par langue</h2><p class="muted">Chaque visiteur voit les captures de sa langue ; s’il n’y en a pas, celles de « Toutes les langues », puis celles en français.</p>
+    <div class="shot-langs">${SHOT_LANGS.map(([l, n]) => { const list = a.shots.filter(s => (a.shotLangs?.[s] || '') === l);
+      return `<section class="shot-lang"><h3>${n} <small>${list.length}</small></h3><div class="thumbs">${list.map(s => `<div class="thumb"><img src="/shot/${s}" alt="">
+        <select data-mv="${s}" aria-label="Langue de la capture">${SHOT_LANGS.map(([x, m]) => `<option value="${x}" ${x === l ? 'selected' : ''}>${m}</option>`).join('')}</select>
+        <button data-ds="${s}" aria-label="Supprimer">×</button></div>`).join('')}
+        <label class="thumb add">+<input type="file" data-up="${l}" multiple accept=".png,.jpg,.jpeg,.webp" hidden></label></div></section>`; }).join('')}</div>
     <div id="ef"></div>`;
   const keep = $('#pane').innerHTML; form(a); $('#pane').insertAdjacentHTML('afterbegin', keep); $('#ef').replaceWith($('#pf'));
   $('#backL').onclick = () => { tab = 'apps'; reload(); };
   $('#betaNew').onclick = () => confirm('L’ancien lien bêta ne marchera plus. Continuer ?') && api(`/api/admin/apps/${id}/beta-link`, { method: 'POST' }).then(() => edit(id));
   $('#delVid')?.addEventListener('click', () => api(`/api/admin/apps/${id}/video`, { method: 'DELETE' }).then(() => edit(id)));
   $('#delApp').onclick = () => confirm('Supprimer définitivement cette app, ses versions et ses avis ?') && act(() => api('/api/admin/apps/' + id, { method: 'DELETE' }), 'App supprimée');
+  $('#pane').onchange = async e => {
+    const { mv, up } = e.target.dataset;
+    try {
+      if (mv) { await api('/api/admin/shots/' + mv, { method: 'POST', json: { lang: e.target.value } }); toast('Capture déplacée'); edit(id); }
+      if (up !== undefined) { const files = [...e.target.files]; // une capture par requête : limite de 4 Mo sur Vercel
+        for (const [i, f] of files.entries()) { toast(`Capture ${i + 1}/${files.length}…`); const fd = new FormData(); fd.append('id', id); fd.append('shotsOnly', '1'); fd.append('shotsLang', up); fd.append('shots', f);
+          await api('/api/admin/apps', { method: 'POST', body: fd }); }
+        toast('Captures ajoutées'); edit(id); }
+    } catch (err) { toast(err.message); }
+  };
   $('#pane').onclick = async e => {
     const { scan, dv, ds } = e.target.dataset;
     try {

@@ -337,13 +337,14 @@ async function ideasPage() {
       <label>${T.ideaTitle}<input name="title" maxlength="60" required minlength="3" placeholder="${T.ideaTitlePh}"></label>
       <label>${T.ideaPitch}<textarea name="pitch" rows="4" maxlength="400" required minlength="10" placeholder="${T.ideaPitchPh}"></textarea><small class="count">${T.charsLeft(400)}</small></label>
       <label>${T.ideaAuthor}<input name="author" maxlength="30" autocomplete="given-name"></label>
+      <label class="inline accept"><input type="checkbox" name="accept" required> <span>${T.acceptRules}</span></label>
       <div class="row-end"><button type="button" class="btn ghost" value="cancel" data-close>${T.close}</button><button class="btn primary" data-send>${T.send}</button></div></form>`);
     const f = d.querySelector('form'), btn = f.querySelector('[data-send]');
     f.pitch.oninput = () => f.querySelector('.count').textContent = T.charsLeft(400 - f.pitch.value.length);
     f.querySelector('[data-close]').onclick = () => d.close();
     f.onsubmit = async e => { e.preventDefault(); btn.disabled = true; btn.textContent = T.checkingBot;
       try { const { c, bits } = await api('/api/ideas/challenge'), nonce = await powSolve(c, bits);
-        st = await api('/api/ideas', { method: 'POST', json: { title: f.title.value, pitch: f.pitch.value, author: f.author.value, c, nonce } });
+        st = await api('/api/ideas', { method: 'POST', json: { title: f.title.value, pitch: f.pitch.value, author: f.author.value, accept: f.accept.checked, c, nonce } });
         d.close(); toast(T.ideaSent); render(); }
       catch (err) { toast(err.message); btn.disabled = false; btn.textContent = T.send; } };
     f.title.focus();
@@ -429,14 +430,17 @@ async function offline() {
 }
 
 // --- Navigation ---
-const PAGES = { '/bientot': ideasPage, '/idees': ideasPage, '/dev': devPage, '/transparence': ledger, '/hors-ligne': offline };
+const PAGES = { '/bientot': ideasPage, '/idees': ideasPage, '/dev': devPage, '/transparence': ledger, '/hors-ligne': offline, '/mentions-legales': legalPage, '/confidentialite': legalPage, '/conditions': legalPage };
 function route() {
   const m = location.pathname.match(/^\/app\/([a-f0-9]{12})$/), page = PAGES[location.pathname];
   const go = () => (m ? detail(m[1]) : page ? page() : home()).catch(err => toast(err.message));
   document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches ? document.startViewTransition(go) : go();
   document.querySelectorAll('.top nav a').forEach(a => a.toggleAttribute('aria-current', a.getAttribute('href') === location.pathname));
   if (!location.hash) scrollTo(0, 0);
+  // mesure d'audience sans cookie (voir /confidentialite)
+  fetch('/api/hit', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ p: location.pathname, r: route.n++ ? '' : document.referrer, l: LANG, wd: navigator.webdriver }) }).catch(() => {});
 }
+route.n = 0;
 document.addEventListener('click', e => {
   const a = e.target.closest('a[href]');
   if (!a || e.metaKey || e.ctrlKey || a.hasAttribute('download') || a.target) return;
