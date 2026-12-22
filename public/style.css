@@ -290,3 +290,14 @@ details.more .menu button{all:unset;cursor:pointer;padding:12px 14px;border-radi
   details.more .menu{left:auto;right:0}
 }
 @media (prefers-reduced-motion:reduce){.show:hover,.soon-card:hover{transform:none}}
+/* Sécurité : grille 3 × 2 avec icônes */
+.sec{padding:8px 0 64px}.sec-head{max-width:640px;margin-bottom:28px}
+.sec-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+.sec-item{background:var(--tint);border-radius:26px;padding:26px}
+.sec-ico{display:inline-grid;place-items:center;width:52px;height:52px;border-radius:16px;margin-bottom:18px;color:#2b2d31;
+  background:linear-gradient(145deg,#f4f5f6 0%,#c9ccd0 45%,#eceef0 70%,#a9adb2 100%);box-shadow:inset 0 1px 0 rgba(255,255,255,.9),0 6px 16px -6px rgba(0,0,0,.35)}
+.sec-item h3{font:700 20px/1.2 "Bodoni Moda",Georgia,serif;letter-spacing:-.02em;margin-bottom:6px}
+.sec-item p{font-size:14px;color:var(--soft);line-height:1.5}
+@media (prefers-color-scheme:dark){.sec-ico{color:#e9eaec;background:linear-gradient(145deg,#4a4d52 0%,#2a2c30 45%,#3e4146 70%,#1f2124 100%);box-shadow:inset 0 1px 0 rgba(255,255,255,.18),0 6px 16px -6px rgba(0,0,0,.8)}}
+@media (max-width:980px){.sec-grid{grid-template-columns:repeat(2,1fr)}}
+@media (max-width:560px){.sec-grid{grid-template-columns:1fr}.sec-item{padding:22px}}

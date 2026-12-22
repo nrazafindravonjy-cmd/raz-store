@@ -20,6 +20,15 @@ const showcase = a => { const b = a.builds.length ? bestBuild(a.builds) : null;
     <div class="mini">${a.rating ? `<span class="star">★ ${fmtRating(a.rating)}</span>` : ''}<span>${esc(a.category)}</span><span>${esc(a.builds.map(x => x.platform).join(' · '))}</span></div></div></a>
     ${a.shots?.length ? `<a class="show-shot" href="/app/${a.id}" tabindex="-1" aria-hidden="true"><img src="/shot/${a.shots[0]}" alt="" loading="lazy"></a>` : ''}
     <div class="cta">${b ? dlButton(b, a.id) : ''}<a class="btn ghost" href="/app/${a.id}">${T.seeApp}</a></div></article>`; };
+const ico = d => `<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const SEC_ICONS = [
+  ico('<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="m9 14 2 2 4-4"/>'), // contenu vérifié
+  ico('<path d="M4 19c3-1 4-6 7-6s1 5 4 5 3-3 5-3"/><path d="m15 4 5 5-8 8H7v-5z"/>'), // signature
+  ico('<circle cx="12" cy="9" r="5"/><path d="m9 13-2 8 5-3 5 3-2-8"/><path d="m10 9 1.5 1.5L14 8"/>'), // certificat
+  ico('<path d="M12 3 4 7v10l8 4 8-4V7z"/><path d="m4 7 8 4 8-4M12 11v10"/>'), // app isolée (boîte)
+  ico('<path d="M12 3 5 6v6c0 4.5 3 7.5 7 9 4-1.5 7-4.5 7-9V6z"/><path d="m9 12 2 2 4-4"/>'), // antivirus
+  ico('<rect x="5" y="10" width="14" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/><circle cx="12" cy="15.5" r="1.3"/>'), // site verrouillé
+];
 const skeleton = n => `<section class="gallery">${'<div class="item sk"><div class="icon"></div><i></i><i></i></div>'.repeat(n)}</section>`;
 
 async function home() {
@@ -40,10 +49,9 @@ async function home() {
       <input class="search" type="search" placeholder="${T.search}  /" aria-label="${T.searchLabel}" aria-keyshortcuts="/">
     </div>
     <section class="gallery${apps.length < 4 ? ' showcase' : ''}" id="gallery" aria-live="polite"></section>
-    <section id="securite" class="cols sec">
-      <div><h2>${T.secTitle}</h2><p class="desc">${T.secText}</p></div>
-      <div class="panel">${T.sec.slice(0, 3).map(([t, d]) => `<div class="check">${CHECK}<div>${t}<small>${d}</small></div></div>`).join('')}
-        ${T.sec.length > 3 ? `<details class="more-checks"><summary>${T.secMore(T.sec.length - 3)}</summary>${T.sec.slice(3).map(([t, d]) => `<div class="check">${CHECK}<div>${t}<small>${d}</small></div></div>`).join('')}</details>` : ''}</div>
+    <section id="securite" class="sec">
+      <div class="sec-head"><h2>${T.secTitle}</h2><p class="desc">${T.secText}</p></div>
+      <div class="sec-grid">${T.sec.map(([t, d], i) => `<div class="sec-item"><span class="sec-ico" aria-hidden="true">${SEC_ICONS[i] || SEC_ICONS[0]}</span><h3>${t}</h3><p>${d}</p></div>`).join('')}</div>
     </section>`;
   let cat = '', q = '';
   const render = () => {
