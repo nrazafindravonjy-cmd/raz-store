@@ -854,17 +854,28 @@ function page(req, res, file, meta) {
     `<meta property="og:title" content="${escHtml(meta.title)}">`, `<meta property="og:description" content="${escHtml(meta.description)}">`,
     `<meta property="og:url" content="${escHtml(o + meta.path)}">`, `<meta property="og:image" content="${escHtml(o + (meta.image || '/icon-512.png'))}">`,
     meta.noindex ? '<meta name="robots" content="noindex">' : '', meta.feed ? `<link rel="alternate" type="application/atom+xml" href="${meta.feed}">` : '',
-    `<meta name="twitter:card" content="summary">`, meta.ld ? ldJson(meta.ld) : ''].join('\n'));
+    `<meta name="twitter:card" content="summary">`, meta.ld ? ldJson(meta.ld) : ''].join('\n'))
+    .replace('<main class="wrap" id="view"></main>', `<main class="wrap" id="view">${meta.body || ''}</main>`); // lisible sans JavaScript (moteurs de recherche), remplacé par l'app au chargement
   res.writeHead(meta.status || 200, { ...HEADERS, 'Content-Type': MIME['.html'], 'Cache-Control': 'no-cache' }); res.end(html);
 }
+// Résumé pour la balise description : l'accroche, sinon le début de la description (155 caractères, coupé sur un mot)
+const summary = a => { const t = (a.tagline || String(a.description || '').split(/\n\s*\n/)[0] || '').replace(/\s+/g, ' ').trim();
+  return t.length > 155 ? t.slice(0, 154).replace(/\s+\S*$/, '') + '…' : t; };
+const SCHEMA_CAT = { finance: 'FinanceApplication', budget: 'FinanceApplication', jeu: 'GameApplication', jeux: 'GameApplication', game: 'GameApplication', santé: 'HealthApplication',
+  sport: 'HealthApplication', éducation: 'EducationalApplication', education: 'EducationalApplication', photo: 'MultimediaApplication', musique: 'MultimediaApplication',
+  vidéo: 'MultimediaApplication', social: 'SocialNetworkingApplication', voyage: 'TravelApplication', productivité: 'BusinessApplication', 'réseau social': 'SocialNetworkingApplication' };
+const paras = t => String(t || '').split(/\n\s*\n/).map(b => `<p>${escHtml(b).replace(/\n/g, '<br>')}</p>`).join('');
 async function appPage(req, res, a, p) {
-  const o = originOf(req), builds = latestBuilds(await versionsOf(a.id)).filter(v => v.channel === 'stable'), r = await ratingOf(a.id);
+  const o = originOf(req), builds = latestBuilds(await versionsOf(a.id)).filter(v => v.channel === 'stable');
+  // Note publique pour Google : avis des visiteurs seulement (ma propre note n'y figure pas, les avis « auto-attribués » sont proscrits)
+  const r = await q("SELECT ROUND(AVG(stars),1) avg, COUNT(*) n FROM reviews WHERE app_id=? AND voter<>'owner'").get(a.id);
   const ld = { '@context': 'https://schema.org', '@type': builds.some(b => b.platform === 'Web') ? 'WebApplication' : 'SoftwareApplication',
-    name: a.name, description: a.tagline || a.description || undefined, applicationCategory: a.category, url: o + p,
+    name: a.name, description: a.description || a.tagline || undefined, applicationCategory: SCHEMA_CAT[String(a.category || '').toLowerCase()] || 'UtilitiesApplication', url: o + p,
     operatingSystem: builds.map(b => b.platform === 'Web' ? 'Navigateur web' : b.platform).join(', ') || undefined,
     softwareVersion: builds[0]?.version, image: a.icon ? `${o}/icon/${a.id}` : undefined, offers: { '@type': 'Offer', price: '0', priceCurrency: 'EUR' },
-    aggregateRating: r.n ? { '@type': 'AggregateRating', ratingValue: r.avg, ratingCount: r.n } : undefined };
-  page(req, res, 'index.html', { title: `${a.name} — RAZ Store`, description: a.tagline || `Téléchargez ${a.name}, vérifiée et signée.`, path: `/app/${a.id}`,
+    aggregateRating: +r.n ? { '@type': 'AggregateRating', ratingValue: r.avg, ratingCount: r.n } : undefined };
+  page(req, res, 'index.html', { title: `${a.name} — RAZ Store`, description: summary(a) || `Téléchargez ${a.name}, vérifiée et signée.`, path: `/app/${a.id}`,
+    body: `<h1>${escHtml(a.name)}</h1>${a.tagline ? `<p>${escHtml(a.tagline)}</p>` : ''}${paras(a.description)}<p><a href="/">RAZ Store</a></p>`,
     image: a.icon ? '/icon/' + a.id : null, ld, noindex: !!a.draft || qs(req).has('beta'), feed: `/feed/${a.id}` });
 }
 const SPA = { '/dev': ['Le développeur — RAZ Store', 'Qui publie ces applications, et comment vérifier que ce sont bien les miennes.'],
@@ -874,13 +885,15 @@ const SPA = { '/dev': ['Le développeur — RAZ Store', 'Qui publie ces applicat
 async function serveStatic(req, res, p) {
   const m = p.match(/^\/app\/([a-f0-9]{12})$/);
   if (m) { const a = await getApp(m[1]); return await canSee(a, req) ? appPage(req, res, a, p) : page(req, res, 'index.html', { title: 'App introuvable — RAZ Store', description: '', path: p, status: 404, noindex: true }); }
-  if (p === '/') return page(req, res, 'index.html', { title: 'RAZ Store', description: 'Mes applications, signées et vérifiées avant d’arriver chez vous.', path: '/',
-    ld: { '@context': 'https://schema.org', '@type': 'WebSite', name: 'RAZ Store', url: originOf(req) + '/' } });
-  if (SPA[p]) return page(req, res, 'index.html', { title: SPA[p][0], description: SPA[p][1], path: p });
+  if (p === '/') { const list = await q('SELECT id, name, tagline, description FROM apps WHERE draft=0 ORDER BY updated_at DESC').all();
+    return page(req, res, 'index.html', { title: 'RAZ Store — Apps That Matter', description: 'Apps That Matter : mes applications Android et web, vérifiées, signées et analysées par antivirus avant d’arriver chez vous.', path: '/',
+    body: `<h1>Apps That Matter</h1><ul>${list.map(a => `<li><a href="/app/${a.id}">${escHtml(a.name)}</a> — ${escHtml(summary(a))}</li>`).join('')}</ul>`,
+    ld: { '@context': 'https://schema.org', '@type': 'WebSite', name: 'RAZ Store', alternateName: 'Apps That Matter', url: originOf(req) + '/' } }); }
+  if (SPA[p]) return page(req, res, 'index.html', { title: SPA[p][0], description: SPA[p][1], path: p, noindex: CLOUD && p === '/hors-ligne' });
   if (p === '/admin') return page(req, res, 'admin.html', { title: 'Admin — RAZ Store', description: '', path: p, noindex: true });
   if (p === '/robots.txt') { res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end(`User-agent: *\nDisallow: /admin\nDisallow: /api/\nDisallow: /download/\nDisallow: /play/\nDisallow: /bundle\nSitemap: ${originOf(req)}/sitemap.xml\n`); }
   if (p === '/sitemap.xml') {
-    const urls = [['/', today()], ...Object.keys(SPA).map(u => [u, today()]), ...(await q('SELECT id, updated_at FROM apps WHERE draft=0 ORDER BY updated_at DESC').all()).map(a => [`/app/${a.id}`, a.updated_at.slice(0, 10)])];
+    const urls = [['/', today()], ...Object.keys(SPA).filter(u => !(CLOUD && u === '/hors-ligne')).map(u => [u, today()]), ...(await q('SELECT id, updated_at FROM apps WHERE draft=0 ORDER BY updated_at DESC').all()).map(a => [`/app/${a.id}`, a.updated_at.slice(0, 10)])];
     res.writeHead(200, { 'Content-Type': 'application/xml; charset=utf-8' });
     return res.end(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map(([u, d]) => `<url><loc>${escHtml(originOf(req) + u)}</loc><lastmod>${d}</lastmod></url>`).join('\n')}\n</urlset>\n`);
   }
