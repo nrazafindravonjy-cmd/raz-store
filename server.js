@@ -829,10 +829,10 @@ on('POST', '/api/admin/developer', async (req, res) => {
 // Photo du profil développeur (page /dev) : stockée dans la base comme les icônes
 on('POST', '/api/admin/developer/photo', async (req, res) => {
   const ctype = String(req.headers['content-type'] || ''); if (!ctype.startsWith('multipart/form-data')) return json(res, 400, { error: 'Formulaire invalide' });
-  const form = await new Response(await readBody(req, 3 * 1048576), { headers: { 'content-type': ctype } }).formData(), f = form.get('photo');
+  const form = await new Response(await readBody(req, 4 * 1048576), { headers: { 'content-type': ctype } }).formData(), f = form.get('photo');
   const d = JSON.parse(await setting('developer') || '{}');
   if (!(f instanceof Blob) || !f.size) { await q('DELETE FROM blobs WHERE k LIKE ?').run('dev/photo%'); delete d.photo; }
-  else { const img = await checkImage(f, 2 * 1048576); await q('DELETE FROM blobs WHERE k LIKE ?').run('dev/photo%'); await putBlob('dev/photo' + img.ext, img.buf); d.photo = Date.now().toString(36) + img.ext; }
+  else { const img = await checkImage(f, 4 * 1048576); await q('DELETE FROM blobs WHERE k LIKE ?').run('dev/photo%'); await putBlob('dev/photo' + img.ext, img.buf); d.photo = Date.now().toString(36) + img.ext; }
   await setSetting('developer', JSON.stringify(d)); await audit(req, 'photo du profil modifiée'); json(res, 200, { photo: d.photo || null });
 });
 on('GET', '/api/admin/stats', async (req, res) => {

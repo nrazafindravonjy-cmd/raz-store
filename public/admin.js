@@ -95,9 +95,15 @@ const PANES = {
       <label>Liens (un par ligne : Nom | https://…)<textarea name="links" rows="4">${esc((d.links || []).map(l => l.label + ' | ' + l.url).join('\n'))}</textarea></label>
       <p><button class="btn primary">Enregistrer</button></p></form>
       <form class="form mt" id="pf2"><h2>Photo</h2>${d.photo ? `<img class="dev-photo" src="/dev-photo?v=${esc(d.photo)}" alt="">` : '<p class="muted">Aucune photo.</p>'}
-      <label>Photo carrée (PNG, JPG ou WebP, 2 Mo max)<input type="file" name="photo" accept=".png,.jpg,.jpeg,.webp"></label>
+      <label>Photo (PNG, JPG ou WebP, n'importe quelle taille : elle est réduite automatiquement)<input type="file" name="photo" accept=".png,.jpg,.jpeg,.webp"></label>
       <p><button class="btn primary">Mettre à jour la photo</button> ${d.photo ? '<button type="button" class="btn danger" id="noPhoto">Retirer</button>' : ''}</p></form>`;
-    $('#pf2').onsubmit = e => { e.preventDefault(); act(() => api('/api/admin/developer/photo', { method: 'POST', body: new FormData(e.target) }), 'Photo enregistrée'); };
+    // Photo réduite dans le navigateur (800 px, WebP) : toute taille de fichier passe, et la page reste légère
+    $('#pf2').onsubmit = e => { e.preventDefault(); act(async () => {
+      const file = e.target.photo.files[0]; if (!file) throw new Error('Choisissez une photo');
+      const img = await createImageBitmap(file), k = Math.min(1, 800 / Math.max(img.width, img.height));
+      const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      const blob = await new Promise(ok => c.toBlob(ok, 'image/webp', .88)); const fd = new FormData(); fd.append('photo', new File([blob], 'photo.webp', { type: 'image/webp' }));
+      return api('/api/admin/developer/photo', { method: 'POST', body: fd }); }, 'Photo enregistrée'); };
     $('#noPhoto')?.addEventListener('click', () => act(() => api('/api/admin/developer/photo', { method: 'POST', body: new FormData() }), 'Photo retirée'));
     $('#df').onsubmit = e => { e.preventDefault(); act(() => api('/api/admin/developer', { method: 'POST', json: Object.fromEntries(new FormData(e.target)) }), 'Profil enregistré'); };
   },
