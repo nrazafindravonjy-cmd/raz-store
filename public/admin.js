@@ -19,8 +19,8 @@ function login(need2fa) {
 
 async function shell() {
   const stats = await api('/api/admin/stats');
-  const tabs = [['apps', 'Apps'], ['new', 'Publier'], ['reviews', 'Avis'], ['reports', 'Signalements'], ['stats', 'Statistiques'], ['roadmap', 'Bientôt'], ['profile', 'Profil'], ['security', 'Sécurité'], ['audit', 'Journal']];
-  const badges = { reviews: stats.pending, reports: stats.reports };
+  const tabs = [['apps', 'Apps'], ['new', 'Publier'], ['reviews', 'Avis'], ['reports', 'Signalements'], ['stats', 'Statistiques'], ['ideas', 'Idées'], ['profile', 'Profil'], ['security', 'Sécurité'], ['audit', 'Journal']];
+  const badges = { reviews: stats.pending, reports: stats.reports, ideas: stats.ideas };
   view.innerHTML = `<div class="adm-head"><h1>Admin</h1><button class="btn ghost" id="out">Déconnexion</button></div>
     <nav class="tabs">${tabs.map(([k, l]) => `<button class="chip" data-t="${k}" aria-pressed="${k === tab}">${l}${badges[k] ? `<span class="badge">${badges[k]}</span>` : ''}</button>`).join('')}</nav>
     <div id="pane"></div>`;
@@ -78,14 +78,25 @@ const PANES = {
     $('#pane').querySelectorAll('[data-h]').forEach(el => el.style.height = el.dataset.h + '%');
     $('#pane').querySelectorAll('[data-w]').forEach(el => el.style.width = el.dataset.w + '%');
   },
-  async roadmap() {
-    const list = await api('/api/upcoming');
-    $('#pane').innerHTML = `<div class="list">${list.map(u => `<div class="line"><div><b>${esc(u.name)}</b> <small>${esc(u.eta || '')} · ${u.votes} intéressé(s)</small><br><small>${esc(u.tagline || '')}</small></div>
-      <button class="btn danger small" data-del="${u.id}">Retirer</button></div>`).join('') || '<p class="muted">Aucune app annoncée.</p>'}</div>
-      <form class="form" id="uf"><h2>Annoncer une app</h2><label>Nom<input name="name" maxlength="50" required></label><label>Description courte<input name="tagline" maxlength="120"></label>
-      <label>Date prévue (texte libre)<input name="eta" maxlength="30" placeholder="Printemps 2027"></label><p><button class="btn primary">Annoncer</button></p></form>`;
-    $('#uf').onsubmit = e => { e.preventDefault(); const f = e.target; act(() => api('/api/admin/upcoming', { method: 'POST', json: { name: f.name.value, tagline: f.tagline.value, eta: f.eta.value } }), 'App annoncée'); };
-    $('#pane').querySelector('.list').onclick = e => { const id = e.target.dataset.del; if (id) act(() => api('/api/admin/upcoming/' + id, { method: 'DELETE' })); };
+  async ideas() {
+    const [list, apps] = await Promise.all([api('/api/admin/ideas'), api('/api/admin/apps')]);
+    const STAGES = { pending: 'À valider', open: 'En lice', building: 'En construction', released: 'Sortie', rejected: 'Refusée' };
+    const row = i => `<div class="line idea-row" data-id="${i.id}"><div><b>${esc(i.title)}</b> <small>${i.author ? 'par ' + esc(i.author) + ' · ' : ''}${i.score} jeton(s) cette saison</small><br><small>${esc(i.pitch)}</small></div>
+      <div class="row-actions">${i.stage === 'pending' ? `<button class="btn primary small" data-go="open">Valider</button><button class="btn ghost small" data-go="rejected">Refuser</button>`
+        : `<select data-stage>${Object.entries(STAGES).map(([k, l]) => `<option value="${k}" ${k === i.stage ? 'selected' : ''}>${l}</option>`).join('')}</select>
+        <select data-app ${i.stage === 'released' ? '' : 'hidden'}><option value="">App sortie…</option>${apps.map(x => `<option value="${x.id}" ${x.id === i.app_id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>`}
+        <button class="btn danger small" data-del>Supprimer</button></div></div>`;
+    $('#pane').innerHTML = `<p class="muted">Les idées proposées attendent votre validation avant d'apparaître sur <a href="/idees">/idees</a>. Passez la gagnante en « En construction », puis en « Sortie » en choisissant l'app : son auteur est crédité sur la fiche.</p>
+      <div class="list">${list.map(row).join('') || '<p class="muted">Aucune idée pour l’instant.</p>'}</div>
+      <form class="form" id="if"><h2>Ajouter un de mes projets</h2><label>Nom<input name="title" maxlength="60" required></label><label>Description courte<input name="pitch" maxlength="400"></label>
+      <label>Étape<select name="stage"><option value="building">En construction</option><option value="open">En lice</option></select></label><p><button class="btn primary">Ajouter</button></p></form>`;
+    const save = (id, stage, appId) => act(() => api('/api/admin/ideas', { method: 'POST', json: { id, stage, appId } }), 'Idée mise à jour');
+    $('#pane').querySelector('.list').onclick = e => { const r = e.target.closest('.idea-row'); if (!r) return;
+      if (e.target.dataset.go) save(r.dataset.id, e.target.dataset.go);
+      if (e.target.hasAttribute('data-del') && confirm('Supprimer cette idée et ses jetons ?')) act(() => api('/api/admin/ideas/' + r.dataset.id, { method: 'DELETE' }), 'Idée supprimée'); };
+    $('#pane').querySelector('.list').onchange = e => { const r = e.target.closest('.idea-row'), st = r.querySelector('[data-stage]').value, ap = r.querySelector('[data-app]');
+      ap.hidden = st !== 'released'; if (st === 'released' && !ap.value) return toast('Choisissez l’app sortie'); save(r.dataset.id, st, ap.value || null); };
+    $('#if').onsubmit = e => { e.preventDefault(); const f = e.target; act(() => api('/api/admin/ideas', { method: 'POST', json: { title: f.title.value, pitch: f.pitch.value, stage: f.stage.value } }), 'Projet ajouté'); };
   },
   async profile() {
     const d = await api('/api/developer');

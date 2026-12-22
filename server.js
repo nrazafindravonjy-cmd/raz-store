@@ -37,7 +37,7 @@ const MAX_APP = 300 * 1024 * 1024, MAX_VIDEO = 100 * 1024 * 1024, MAX_ICON = 102
 const MAX_FORM = CLOUD ? 4 * 1024 * 1024 : MAX_ICON + MAX_SHOTS * MAX_SHOT + 65536; // Vercel limite une requête à 4,5 Mo
 const SECURE_COOKIE = env.NODE_ENV === 'production' || CLOUD;
 const RESERVED = new Set(['api', 'app', 'admin', 'play', 'download', 'icon', 'shot', 'video', 'dev', 'bientot', 'transparence', 'hors-ligne', 'bundle',
-  'confirm', 'unsub', 'dev-photo', 'hooks', 'sitemap.xml', 'robots.txt', 'sw.js', 'fonts', 'feed']);
+  'confirm', 'unsub', 'dev-photo', 'idees', 'hooks', 'sitemap.xml', 'robots.txt', 'sw.js', 'fonts', 'feed']);
 // Fichiers autorisés comme source externe : uniquement les releases GitHub (évite qu'on fasse appeler n'importe quelle adresse au serveur)
 const GH_ORIGIN = env.NODE_ENV === 'test' && env.TEST_RELEASE_ORIGIN || 'https://github.com'; // remplaçable uniquement pendant les tests
 const GH_RELEASE = new RegExp('^' + GH_ORIGIN.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&') + '\\/[\\w.-]+\\/[\\w.-]+\\/releases\\/download\\/[^?#]+$');
@@ -67,6 +67,8 @@ CREATE TABLE IF NOT EXISTS hits(k TEXT, t INTEGER);
 CREATE INDEX IF NOT EXISTS hits_k ON hits(k, t);
 CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, t TEXT, action TEXT, detail TEXT, ip TEXT);
 CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT);
+CREATE TABLE IF NOT EXISTS ideas(id TEXT PRIMARY KEY, title TEXT, pitch TEXT, author TEXT, stage TEXT DEFAULT 'pending', app_id TEXT, proposer TEXT, created_at TEXT, updated_at TEXT);
+CREATE TABLE IF NOT EXISTS idea_votes(idea_id TEXT REFERENCES ideas(id) ON DELETE CASCADE, voter TEXT, week TEXT, season TEXT, n INTEGER DEFAULT 0, PRIMARY KEY(idea_id, voter, week));
 CREATE TABLE IF NOT EXISTS upcoming(id TEXT PRIMARY KEY, name TEXT, tagline TEXT, eta TEXT, created_at TEXT);
 CREATE TABLE IF NOT EXISTS interest(upcoming_id TEXT REFERENCES upcoming(id) ON DELETE CASCADE, voter TEXT, PRIMARY KEY(upcoming_id, voter));
 CREATE TABLE IF NOT EXISTS subs(id TEXT PRIMARY KEY, app_id TEXT REFERENCES apps(id) ON DELETE CASCADE, kind TEXT, target TEXT, keys TEXT,
@@ -115,6 +117,7 @@ const init = () => ready ||= (async () => {
     const k = 'seed_desc_' + id; if (await setting(k)) continue;
     await db.run("UPDATE apps SET description=? WHERE id=? AND (description IS NULL OR description='')", String(text).slice(0, 4000), id); await setSetting(k, '1');
   }
+  if (!await setting('ideas_from_upcoming')) { await db.run("INSERT OR IGNORE INTO ideas(id,title,pitch,author,stage,created_at,updated_at) SELECT id,name,COALESCE(tagline,''),'','building',created_at,created_at FROM upcoming"); await setSetting('ideas_from_upcoming', '1'); }
   if (!await setting('vapid')) await setSetting('vapid', JSON.stringify(push.generateVapid()));
   VAPID = JSON.parse(await setting('vapid'));
 })();
@@ -415,7 +418,8 @@ on('GET', '/api/apps/:id', async (req, res, id) => {
   const a = await getApp(id); if (!await canSee(a, req)) return json(res, 404, { error: 'App introuvable' });
   const reviews = await q("SELECT stars, comment, reply, reply_at replyAt, created_at createdAt FROM reviews WHERE app_id=? AND approved=1 AND comment<>'' ORDER BY created_at DESC LIMIT 30").all(id);
   const mine = await q('SELECT stars, comment, approved FROM reviews WHERE app_id=? AND voter=?').get(id, voterId(req));
-  json(res, 200, { ...await pubApp(a, { full: true, beta: betaOk(a, req) || await isAdmin(req) }), reviews, mine: mine || null, preview: !!a.draft });
+  const idea = await q("SELECT author FROM ideas WHERE app_id=? AND stage='released' AND author<>'' LIMIT 1").get(id);
+  json(res, 200, { ...await pubApp(a, { full: true, beta: betaOk(a, req) || await isAdmin(req) }), reviews, mine: mine || null, preview: !!a.draft, ideaBy: idea?.author || null });
 });
 on('GET', '/api/hashes', async (req, res) => json(res, 200, await q(`SELECT a.name app, a.id appId, v.version, v.platform, v.sha256, v.filename FROM versions v JOIN apps a ON a.id=v.app_id
   WHERE a.draft=0 AND v.published_at<=? AND v.scan_status<>'flagged'`).all(now()), { 'Cache-Control': 'no-cache' }));
@@ -483,6 +487,71 @@ on('GET', '/confirm/:id', async (req, res, id) => { const r = /^[a-f0-9]{32}$/.t
 on('GET', '/unsub/:id', async (req, res, id) => { if (/^[a-f0-9]{32}$/.test(id)) await q('DELETE FROM subs WHERE id=?').run(id); simplePage(res, 'Désabonné', 'Vous ne recevrez plus d’emails pour cette app.'); });
 
 // Feuille de route : apps à venir
+// ---------- Jeu des idées ----------
+// Appareil reconnu par un cookie aléatoire (pas l'IP : beaucoup de mobiles partagent la même), sans compte
+function deviceOf(req, res) {
+  let d = cookie(req).dev; if (!/^[A-Za-z0-9_-]{22}$/.test(d || '')) { d = crypto.randomBytes(16).toString('base64url'); res.setHeader('Set-Cookie', `dev=${d}; HttpOnly; SameSite=Lax; Path=/; Max-Age=31536000${SECURE_COOKIE ? '; Secure' : ''}`); }
+  return crypto.createHmac('sha256', SALT).update('dev:' + d).digest('hex').slice(0, 32);
+}
+const TOKENS = 3, POW_BITS = 16;
+const weekOf = (t = new Date()) => { const d = new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth(), t.getUTCDate())), day = d.getUTCDay() || 7; d.setUTCDate(d.getUTCDate() + 4 - day);
+  const y = d.getUTCFullYear(); return `${y}-W${String(Math.ceil(((d - Date.UTC(y, 0, 1)) / 864e5 + 1) / 7)).padStart(2, '0')}`; };
+const seasonOf = (t = new Date()) => `${t.getUTCFullYear()}-T${Math.floor(t.getUTCMonth() / 3) + 1}`;
+const seasonEnd = (t = new Date()) => new Date(Date.UTC(t.getUTCFullYear(), Math.floor(t.getUTCMonth() / 3) * 3 + 3, 1)).toISOString();
+const prevSeason = (t = new Date()) => seasonOf(new Date(Date.UTC(t.getUTCFullYear(), Math.floor(t.getUTCMonth() / 3) * 3 - 1, 15)));
+const powSign = c => crypto.createHmac('sha256', SALT).update('pow:' + c).digest('base64url').slice(0, 22);
+const leadingZeroBits = buf => { let n = 0; for (const b of buf) { if (b === 0) { n += 8; continue; } return n + Math.clz32(b) - 24; } return n; };
+async function ideasState(me) {
+  const season = seasonOf(), week = weekOf();
+  const rows = await q(`SELECT i.*, COALESCE((SELECT SUM(n) FROM idea_votes v WHERE v.idea_id=i.id AND v.season=?),0) score,
+    COALESCE((SELECT SUM(n) FROM idea_votes v WHERE v.idea_id=i.id AND v.voter=? AND v.week=?),0) mine
+    FROM ideas i WHERE i.stage IN ('open','building','released') OR (i.stage='pending' AND i.proposer=?) ORDER BY score DESC, i.created_at`).all(season, me, week, me);
+  const used = +(await q('SELECT COALESCE(SUM(n),0) n FROM idea_votes WHERE voter=? AND week=?').get(me, week)).n;
+  const win = await q(`SELECT i.title, i.author, SUM(v.n) score FROM idea_votes v JOIN ideas i ON i.id=v.idea_id WHERE v.season=? GROUP BY i.id ORDER BY score DESC LIMIT 1`).get(prevSeason());
+  return { season: { id: season, endsAt: seasonEnd() }, tokens: TOKENS, tokensLeft: Math.max(0, TOKENS - used), lastWinner: win && +win.score ? { title: win.title, author: win.author, season: prevSeason() } : null,
+    ideas: rows.map(i => ({ id: i.id, title: i.title, pitch: i.pitch, author: i.author || '', stage: i.stage, appId: i.app_id || null, score: +i.score, mine: +i.mine, proposedByMe: i.proposer === me })) };
+}
+on('GET', '/api/ideas', async (req, res) => json(res, 200, await ideasState(deviceOf(req, res))));
+on('GET', '/api/ideas/challenge', async (req, res) => { const c = Date.now().toString(36) + '.' + crypto.randomBytes(8).toString('hex'); json(res, 200, { c: c + '.' + powSign(c), bits: POW_BITS }); });
+on('POST', '/api/ideas', async (req, res) => {
+  const me = deviceOf(req, res), b = await readJson(req, 8192);
+  // Preuve de travail : le navigateur a cherché un nombre qui donne une empreinte commençant par POW_BITS zéros (bloque les robots, sans service tiers)
+  const [ts, rnd, sig] = String(b.c || '').split('.'), base = ts + '.' + rnd;
+  if (!sig || sig !== powSign(base) || Date.now() - parseInt(ts, 36) > 15 * 60e3) return json(res, 400, { error: 'Vérification expirée, réessayez' });
+  if (leadingZeroBits(crypto.createHash('sha256').update(String(b.c) + ':' + String(b.nonce)).digest()) < POW_BITS) return json(res, 400, { error: 'Vérification incomplète, réessayez' });
+  if (await limited(req, 'idea', 5, 24 * 3600e3, true)) return json(res, 429, { error: 'Vous avez déjà proposé plusieurs idées aujourd’hui. Revenez demain !' });
+  const title = clean(b.title, 60), pitch = clean(b.pitch, 400), author = clean(b.author, 30);
+  if (title.length < 3 || pitch.length < 10) return json(res, 400, { error: 'Donnez un nom à l’idée et décrivez-la en une ou deux phrases' });
+  if (/https?:\/\/|www\./i.test(title + pitch)) return json(res, 400, { error: 'Les liens ne sont pas acceptés' });
+  if (+(await q("SELECT COUNT(*) n FROM ideas WHERE proposer=? AND stage='pending'").get(me)).n >= 3) return json(res, 429, { error: 'Trois idées attendent déjà ma validation. Patience !' });
+  const id = newId(); await q("INSERT INTO ideas(id,title,pitch,author,stage,proposer,created_at,updated_at) VALUES(?,?,?,?,'pending',?,?,?)").run(id, title, pitch, author, me, now(), now());
+  alertAdmin(`💡 Nouvelle idée à valider : « ${title} »${author ? ' par ' + author : ''}`);
+  json(res, 201, { id, ...(await ideasState(me)) });
+});
+on('POST', '/api/ideas/:id/vote', async (req, res, id) => {
+  const me = deviceOf(req, res), { n } = await readJson(req, 256), step = n === -1 ? -1 : 1, week = weekOf();
+  if (await limited(req, 'vote', 120, 60e3)) return json(res, 429, { error: 'Doucement !' });
+  if (!isId(id) || !await q("SELECT 1 FROM ideas WHERE id=? AND stage='open'").get(id)) return json(res, 404, { error: 'Cette idée ne reçoit plus de jetons' });
+  const cur = +((await q('SELECT n FROM idea_votes WHERE idea_id=? AND voter=? AND week=?').get(id, me, week))?.n || 0);
+  const used = +(await q('SELECT COALESCE(SUM(n),0) n FROM idea_votes WHERE voter=? AND week=?').get(me, week)).n;
+  if (step > 0 && used >= TOKENS) return json(res, 400, { error: 'Plus de jetons cette semaine. Ils reviennent lundi !' });
+  if (step < 0 && cur <= 0) return json(res, 400, { error: 'Aucun jeton à reprendre ici' });
+  await q('INSERT INTO idea_votes(idea_id,voter,week,season,n) VALUES(?,?,?,?,?) ON CONFLICT(idea_id,voter,week) DO UPDATE SET n=n+?').run(id, me, week, seasonOf(), step, step);
+  json(res, 200, await ideasState(me));
+});
+on('GET', '/api/admin/ideas', async (req, res) => json(res, 200, await q(`SELECT i.*, COALESCE((SELECT SUM(n) FROM idea_votes v WHERE v.idea_id=i.id AND v.season=?),0) score
+  FROM ideas i ORDER BY CASE i.stage WHEN 'pending' THEN 0 WHEN 'open' THEN 1 WHEN 'building' THEN 2 WHEN 'released' THEN 3 ELSE 4 END, score DESC, i.created_at DESC`).all(seasonOf())));
+on('POST', '/api/admin/ideas', async (req, res) => {
+  const b = await readJson(req, 8192), stage = ['pending', 'open', 'building', 'released', 'rejected'].includes(b.stage) ? b.stage : 'open';
+  const appId = b.appId && isId(String(b.appId)) && await getApp(String(b.appId)) ? String(b.appId) : null;
+  if (b.id) { if (!isId(String(b.id))) return json(res, 404, { error: 'Idée introuvable' });
+    await q('UPDATE ideas SET title=COALESCE(?,title), pitch=COALESCE(?,pitch), author=COALESCE(?,author), stage=?, app_id=?, updated_at=? WHERE id=?')
+      .run(b.title != null ? clean(b.title, 60) : null, b.pitch != null ? clean(b.pitch, 400) : null, b.author != null ? clean(b.author, 30) : null, stage, stage === 'released' ? appId : null, now(), String(b.id)); }
+  else await q('INSERT INTO ideas(id,title,pitch,author,stage,app_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)').run(newId(), clean(b.title, 60), clean(b.pitch, 400), clean(b.author, 30), stage, appId, now(), now());
+  await audit(req, 'idée modifiée', clean(b.title, 60)); json(res, 200, { ok: true });
+});
+on('DELETE', '/api/admin/ideas/:id', async (req, res, id) => { await q('DELETE FROM idea_votes WHERE idea_id=?').run(id); await q('DELETE FROM ideas WHERE id=?').run(id); await audit(req, 'idée supprimée'); json(res, 200, { ok: true }); });
+
 on('GET', '/api/upcoming', async (req, res) => {
   const me = voterId(req), mine = new Set((await q('SELECT upcoming_id FROM interest WHERE voter=?').all(me)).map(r => r.upcoming_id));
   json(res, 200, (await q('SELECT u.*, (SELECT COUNT(*) FROM interest i WHERE i.upcoming_id=u.id) votes FROM upcoming u ORDER BY votes DESC, created_at').all())
@@ -844,6 +913,7 @@ on('GET', '/api/admin/stats', async (req, res) => {
     countries: await dim('country'), devices: await dim('device'),
     subscribers: (await q('SELECT COUNT(*) n FROM subs WHERE confirmed=1').get()).n,
     pending: (await q("SELECT COUNT(*) n FROM reviews WHERE approved=0 AND comment<>''").get()).n, reports: (await q('SELECT COUNT(*) n FROM reports WHERE handled=0').get()).n,
+    ideas: (await q("SELECT COUNT(*) n FROM ideas WHERE stage='pending'").get()).n,
     lastBackup: await setting('last_backup') || null, externalBackup: !!S3, cloud: CLOUD,
     integrations: { virustotal: !!VT_KEY, email: !!(SMTP_URL && MAIL_FROM), telegram: !!TG, adminEmail: !!(SMTP_URL && ADMIN_EMAIL), github: !!GH_SECRET, s3: !!S3 },
     githubHook: GH_SECRET ? `${originOf(req)}/hooks/github` : null });
@@ -892,8 +962,8 @@ async function appPage(req, res, a, p) {
     body: `<h1>${escHtml(a.name)}</h1>${a.tagline ? `<p>${escHtml(a.tagline)}</p>` : ''}${paras(a.description)}<p><a href="/">RAZ Store</a></p>`,
     image: a.icon ? '/icon/' + a.id : null, ld, noindex: !!a.draft || qs(req).has('beta'), feed: `/feed/${a.id}` });
 }
-const SPA = { '/dev': ['Le développeur — RAZ Store', 'Qui publie ces applications, et comment vérifier que ce sont bien les miennes.'],
-  '/bientot': ['Bientôt — RAZ Store', 'Les applications en préparation. Dites-moi lesquelles vous attendez.'],
+const SPA = { '/idees': ['Idées — RAZ Store', 'Proposez l’app dont vous avez besoin et misez vos jetons sur les idées des autres : la gagnante de la saison sera construite.'],
+  '/dev': ['Le développeur — RAZ Store', 'Qui publie ces applications, et comment vérifier que ce sont bien les miennes.'],
   '/transparence': ['Journal public — RAZ Store', 'Chaque publication et chaque retrait, horodatés, chaînés et signés.'],
   '/hors-ligne': ['Pack hors-ligne — RAZ Store', 'Téléchargez plusieurs apps en un fichier et vérifiez un fichier reçu, même sans internet.'] };
 async function serveStatic(req, res, p) {
@@ -903,6 +973,7 @@ async function serveStatic(req, res, p) {
     return page(req, res, 'index.html', { title: 'RAZ Store — Apps That Matter', description: 'Apps That Matter : mes applications Android et web, vérifiées, signées et analysées par antivirus avant d’arriver chez vous.', path: '/',
     body: `<h1>Apps That <em class="grad">Matter</em></h1><ul>${list.map(a => `<li><a href="/app/${a.id}">${escHtml(a.name)}</a> — ${escHtml(summary(a))}</li>`).join('')}</ul>`,
     ld: { '@context': 'https://schema.org', '@type': 'WebSite', name: 'RAZ Store', alternateName: 'Apps That Matter', url: originOf(req) + '/' } }); }
+  if (p === '/bientot') { res.writeHead(301, { Location: '/idees' }); return res.end(); }
   if (SPA[p]) return page(req, res, 'index.html', { title: SPA[p][0], description: SPA[p][1], path: p, noindex: CLOUD && p === '/hors-ligne' });
   if (p === '/admin') return page(req, res, 'admin.html', { title: 'Admin — RAZ Store', description: '', path: p, noindex: true });
   if (p === '/robots.txt') { res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end(`User-agent: *\nDisallow: /admin\nDisallow: /api/\nDisallow: /download/\nDisallow: /play/\nDisallow: /bundle\nSitemap: ${originOf(req)}/sitemap.xml\n`); }

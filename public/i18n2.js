@@ -64,3 +64,31 @@ Object.assign(I18N.mg, { secMore: n => `Hijery ireo fanaraha-maso ${n} hafa`, mo
 Object.assign(I18N.fr, { contactMe: 'Me contacter', factsApps: 'Apps publiées', factsCats: 'Catégories', factsPlat: 'Plateformes', factsBase: 'Basé à' });
 Object.assign(I18N.en, { contactMe: 'Contact me', factsApps: 'Published apps', factsCats: 'Categories', factsPlat: 'Platforms', factsBase: 'Based in' });
 Object.assign(I18N.mg, { contactMe: 'Hifandray amiko', factsApps: 'Fampiharana navoaka', factsCats: 'Sokajy', factsPlat: 'Sehatra', factsBase: 'Monina ao' });
+// Jeu des idées
+Object.assign(I18N.fr, { navIdeas: 'Idées', ideasH: 'Ton idée, ma prochaine <em class="grad">app</em>',
+  ideasLead: 'Propose l’app dont tu as besoin et mise tes jetons sur les meilleures idées. À la fin de chaque saison, je construis la gagnante.',
+  tokensLeft: (n, t) => `<b>${n}</b> jeton${n > 1 ? 's' : ''} sur ${t} cette semaine`, tokensBack: 'Ils reviennent chaque lundi.',
+  seasonEnds: d => `Fin de saison dans ${d} jour${d > 1 ? 's' : ''}`, lastWinner: (t, a) => `Gagnante de la saison passée : <b>${t}</b>${a ? ` (idée de ${a})` : ''}`,
+  propose: 'Proposer une idée', ideaTitle: 'Nom de l’app', ideaTitlePh: 'Ex. : Colocation sans dispute', ideaPitch: 'À quoi elle servirait ?', ideaPitchPh: 'Une ou deux phrases : le problème et ce que l’app ferait.',
+  ideaAuthor: 'Ton prénom (facultatif, pour être crédité)', send: 'Envoyer', checkingBot: 'Vérification anti-robot…', ideaSent: 'Merci ! Ton idée sera visible après validation.',
+  podium: 'Le podium', inRace: 'En lice', building: 'En construction', released: 'Devenues des apps', pendingMine: 'Tes idées en attente de validation',
+  noIdeas: 'Aucune idée en lice pour l’instant. Sois le premier !', by: a => `idée de ${a}`, tokensN: n => `${n} jeton${n > 1 ? 's' : ''}`, yourTokens: n => `dont ${n} de toi`,
+  addToken: 'Miser un jeton', removeToken: 'Reprendre un jeton', seeTheApp: 'Voir l’app', youWon: 'Bravo : ton idée est devenue une app !', ideaBy: a => `Idée proposée par ${a}` });
+Object.assign(I18N.en, { navIdeas: 'Ideas', ideasH: 'Your idea, my next <em class="grad">app</em>',
+  ideasLead: 'Suggest the app you need and bet your tokens on the best ideas. At the end of each season, I build the winner.',
+  tokensLeft: (n, t) => `<b>${n}</b> of ${t} token${t > 1 ? 's' : ''} left this week`, tokensBack: 'They come back every Monday.',
+  seasonEnds: d => `Season ends in ${d} day${d > 1 ? 's' : ''}`, lastWinner: (t, a) => `Last season’s winner: <b>${t}</b>${a ? ` (idea by ${a})` : ''}`,
+  propose: 'Suggest an idea', ideaTitle: 'App name', ideaTitlePh: 'E.g. Flatshare without fights', ideaPitch: 'What would it do?', ideaPitchPh: 'One or two sentences: the problem and what the app would do.',
+  ideaAuthor: 'Your first name (optional, to get credit)', send: 'Send', checkingBot: 'Anti-bot check…', ideaSent: 'Thanks! Your idea will appear once approved.',
+  podium: 'The podium', inRace: 'In the race', building: 'Being built', released: 'Now real apps', pendingMine: 'Your ideas awaiting approval',
+  noIdeas: 'No ideas in the race yet. Be the first!', by: a => `idea by ${a}`, tokensN: n => `${n} token${n > 1 ? 's' : ''}`, yourTokens: n => `${n} from you`,
+  addToken: 'Bet a token', removeToken: 'Take a token back', seeTheApp: 'See the app', youWon: 'Congrats: your idea became an app!', ideaBy: a => `Idea suggested by ${a}` });
+Object.assign(I18N.mg, { navIdeas: 'Hevitra', ideasH: 'Ny hevitrao, ny <em class="grad">app</em> manaraka',
+  ideasLead: 'Atolory ny fampiharana ilainao ary apetraho amin’ireo hevitra tsara indrindra ny jetonao. Isaky ny faran’ny vanim-potoana, ny mpandresy no amboariko.',
+  tokensLeft: (n, t) => `Jeton <b>${n}</b> amin’ny ${t} sisa amin’ity herinandro ity`, tokensBack: 'Miverina isaky ny alatsinainy izy ireo.',
+  seasonEnds: d => `Hifarana afaka ${d} andro ny vanim-potoana`, lastWinner: (t, a) => `Nandresy tamin’ny vanim-potoana lasa : <b>${t}</b>${a ? ` (hevitr’i ${a})` : ''}`,
+  propose: 'Hanolotra hevitra', ideaTitle: 'Anaran’ny fampiharana', ideaTitlePh: 'Oh. : Trano iombonana tsy misy ady', ideaPitch: 'Inona no hanaovana azy ?', ideaPitchPh: 'Fehezanteny iray na roa : ny olana sy izay hataon’ny fampiharana.',
+  ideaAuthor: 'Ny anaranao (tsy voatery)', send: 'Alefa', checkingBot: 'Fanamarinana…', ideaSent: 'Misaotra ! Hiseho rehefa voamarina ny hevitrao.',
+  podium: 'Ny podium', inRace: 'Mifaninana', building: 'Amboarina', released: 'Lasa fampiharana', pendingMine: 'Ny hevitrao miandry fanamarinana',
+  noIdeas: 'Mbola tsy misy hevitra. Aoka ianao no voalohany !', by: a => `hevitr’i ${a}`, tokensN: n => `jeton ${n}`, yourTokens: n => `${n} avy aminao`,
+  addToken: 'Hametraka jeton', removeToken: 'Haka jeton', seeTheApp: 'Hijery ny fampiharana', youWon: 'Arahaba : lasa fampiharana ny hevitrao !', ideaBy: a => `Hevitra natolotr’i ${a}` });

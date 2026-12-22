@@ -127,7 +127,7 @@ async function detail(id) {
     ${a.preview ? `<p class="banner">${T.preview}</p>` : ''}
     <a class="back" href="/">${T.back}</a>
     <section class="head">${iconHtml(a)}
-      <div><h1>${esc(a.name)}</h1><p class="tag">${esc(a.tagline || a.category)}</p>
+      <div><h1>${esc(a.name)}</h1><p class="tag">${esc(a.tagline || a.category)}</p>${a.ideaBy ? `<p class="idea-credit">${T.ideaBy(esc(a.ideaBy))}</p>` : ''}
         <div class="cta" id="cta">${best ? dlButton(best, a.id) : `<span class="muted">${T.soonAvail}</span>`}
           <button class="btn ghost" id="share">${T.share}</button>
           <details class="more"><summary class="btn ghost">${T.more}</summary><div class="menu">${pushOk || CONFIG.email ? `<button type="button" id="follow">${T.follow}</button>` : ''}<button type="button" id="report">${T.report}</button></div></details></div>
@@ -303,6 +303,58 @@ async function soon() {
       view.querySelector(`[data-n="${b.dataset.v}"]`).textContent = T.votesN(r.votes); } catch (err) { toast(err.message); }
   };
 }
+// --- Jeu des idées ---
+const COIN = on => `<span class="coin${on ? ' on' : ''}" aria-hidden="true"></span>`;
+async function powSolve(c, bits) { // cherche un nombre dont l'empreinte SHA-256 commence par « bits » zéros
+  const enc = new TextEncoder(), ok = h => { let n = 0; for (const b of h) { if (b === 0) { n += 8; continue; } n += Math.clz32(b) - 24; break; } return n >= bits; };
+  for (let start = 0; ; start += 512) {
+    const hs = await Promise.all(Array.from({ length: 512 }, (_, i) => crypto.subtle.digest('SHA-256', enc.encode(c + ':' + (start + i)))));
+    const i = hs.findIndex(h => ok(new Uint8Array(h))); if (i >= 0) return start + i;
+  }
+}
+async function ideasPage() {
+  if (location.pathname === '/bientot') history.replaceState(null, '', '/idees');
+  let st = await api('/api/ideas');
+  const days = () => Math.max(1, Math.ceil((new Date(st.season.endsAt) - Date.now()) / 864e5));
+  const ideaCard = (i, rank) => `<article class="idea${rank ? ' rank' + rank : ''}" data-id="${i.id}">
+      ${rank ? `<span class="medal" aria-label="#${rank}">${rank}</span>` : ''}
+      <div class="idea-body"><h3>${esc(i.title)}</h3><p>${esc(i.pitch)}</p>${i.author ? `<small class="muted">${T.by(esc(i.author))}</small>` : ''}</div>
+      ${i.stage === 'open' ? `<div class="bet"><b>${i.score}</b><small>${T.tokensN(i.score).replace(/^\d+\s*/, '')}</small>${i.mine ? `<small class="mine">${T.yourTokens(i.mine)}</small>` : ''}
+        <div class="bet-btns"><button class="btn ghost small" data-n="-1" aria-label="${T.removeToken}" ${i.mine ? '' : 'disabled'}>−</button><button class="btn primary small" data-n="1" aria-label="${T.addToken}" ${st.tokensLeft ? '' : 'disabled'}>+</button></div></div>`
+      : i.stage === 'released' && i.appId ? `<a class="btn ghost small" href="/app/${i.appId}">${T.seeTheApp}</a>` : ''}</article>`;
+  const render = () => {
+    const open = st.ideas.filter(i => i.stage === 'open'), podium = open.filter(i => i.score > 0).slice(0, 3), rest = open.filter(i => !podium.includes(i));
+    const building = st.ideas.filter(i => i.stage === 'building'), released = st.ideas.filter(i => i.stage === 'released'), pending = st.ideas.filter(i => i.stage === 'pending');
+    const won = released.some(i => i.proposedByMe);
+    view.innerHTML = `<section class="intro ideas-intro"><h1>${T.ideasH}</h1><p class="desc mt">${T.ideasLead}</p></section>
+      ${won ? `<p class="banner win">${T.youWon}</p>` : ''}
+      <section class="game-bar">
+        <div class="tokens"><div class="coins">${Array.from({ length: st.tokens }, (_, k) => COIN(k < st.tokensLeft)).join('')}</div><div><span>${T.tokensLeft(st.tokensLeft, st.tokens)}</span><small>${T.tokensBack}</small></div></div>
+        <div class="season"><b>${T.seasonEnds(days())}</b>${st.lastWinner ? `<small>${T.lastWinner(esc(st.lastWinner.title), st.lastWinner.author ? esc(st.lastWinner.author) : '')}</small>` : ''}</div>
+        <button class="btn primary" id="proposeBtn">${T.propose}</button>
+      </section>
+      <form class="form propose" id="pform" hidden><label>${T.ideaTitle}<input name="title" maxlength="60" required placeholder="${T.ideaTitlePh}"></label>
+        <label>${T.ideaPitch}<textarea name="pitch" rows="3" maxlength="400" required placeholder="${T.ideaPitchPh}"></textarea></label>
+        <label>${T.ideaAuthor}<input name="author" maxlength="30" autocomplete="given-name"></label><p><button class="btn primary">${T.send}</button></p></form>
+      ${podium.length ? `<section class="ideas-sec"><h2>${T.podium}</h2><div class="podium">${podium.map((i, k) => ideaCard(i, k + 1)).join('')}</div></section>` : ''}
+      <section class="ideas-sec"><h2>${T.inRace}</h2><div class="ideas-list">${rest.map(i => ideaCard(i)).join('') || (podium.length ? '' : `<p class="empty">${T.noIdeas}</p>`)}</div></section>
+      ${building.length ? `<section class="ideas-sec"><h2>${T.building}</h2><div class="ideas-grid">${building.map(i => ideaCard(i)).join('')}</div></section>` : ''}
+      ${released.length ? `<section class="ideas-sec"><h2>${T.released}</h2><div class="ideas-grid">${released.map(i => ideaCard(i)).join('')}</div></section>` : ''}
+      ${pending.length ? `<section class="ideas-sec"><h2>${T.pendingMine}</h2><div class="ideas-grid">${pending.map(i => ideaCard(i)).join('')}</div></section>` : ''}`;
+    $('#proposeBtn').onclick = () => { const f = $('#pform'); f.hidden = !f.hidden; if (!f.hidden) f.title.focus(); };
+    $('#pform').onsubmit = async e => {
+      e.preventDefault(); const f = e.target, b = f.querySelector('button'); b.disabled = true; b.textContent = T.checkingBot;
+      try { const { c, bits } = await api('/api/ideas/challenge'), nonce = await powSolve(c, bits);
+        st = await api('/api/ideas', { method: 'POST', json: { title: f.title.value, pitch: f.pitch.value, author: f.author.value, c, nonce } }); toast(T.ideaSent); render(); }
+      catch (err) { toast(err.message); b.disabled = false; b.textContent = T.send; }
+    };
+    view.querySelectorAll('.bet-btns').forEach(g => g.onclick = async e => {
+      const btn = e.target.closest('[data-n]'); if (!btn) return; const id = btn.closest('.idea').dataset.id;
+      try { st = await api(`/api/ideas/${id}/vote`, { method: 'POST', json: { n: +btn.dataset.n } }); render(); } catch (err) { toast(err.message); }
+    });
+  };
+  render();
+}
 async function devPage() {
   const [d, apps] = await Promise.all([api('/api/developer'), catalog || api('/api/apps')]);
   const name = d.name || 'RAZ', bio = String(d.bio || '').trim();
@@ -353,7 +405,7 @@ async function offline() {
 }
 
 // --- Navigation ---
-const PAGES = { '/bientot': soon, '/dev': devPage, '/transparence': ledger, '/hors-ligne': offline };
+const PAGES = { '/bientot': ideasPage, '/idees': ideasPage, '/dev': devPage, '/transparence': ledger, '/hors-ligne': offline };
 function route() {
   const m = location.pathname.match(/^\/app\/([a-f0-9]{12})$/), page = PAGES[location.pathname];
   const go = () => (m ? detail(m[1]) : page ? page() : home()).catch(err => toast(err.message));
