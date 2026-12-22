@@ -354,3 +354,56 @@ details.more .menu button{all:unset;cursor:pointer;padding:12px 14px;border-radi
 .podium .bet{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px}.podium .bet .mine{flex-basis:100%}
 .ideas-intro{max-width:none}
 @media (max-width:820px){.bet{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px}.bet .mine{flex-basis:100%}}
+/* Idées v2 */
+.ideas-hero{display:grid;grid-template-columns:1.4fr 1fr;gap:48px;align-items:end;padding:40px 0 32px}
+.ideas-hero h1{font-size:clamp(40px,6vw,76px);line-height:1;letter-spacing:-.04em;margin:8px 0 18px}
+.eyebrow{font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--soft)}
+.how{list-style:none;display:grid;gap:12px;margin:0;padding:0}
+.how li{display:flex;gap:14px;align-items:flex-start;background:var(--tint);border-radius:20px;padding:14px 18px}
+.how li>span{flex:none;width:32px;height:32px;border-radius:50%;display:grid;place-items:center;font:700 15px/1 "Bodoni Moda",Georgia,serif;color:#1d1d1f;background:radial-gradient(circle at 35% 30%,#fbfbfc,#c9ccd1 55%,#7d8187)}
+.how b{display:block;font:700 17px/1.2 "Bodoni Moda",Georgia,serif}.how small{color:var(--soft);font-size:13.5px;line-height:1.45}
+.game-bar{position:sticky;top:8px;z-index:5;backdrop-filter:saturate(1.4) blur(14px);background:color-mix(in srgb,var(--tint) 88%,transparent);border:1px solid var(--line)}
+.season .meter{margin:8px 0 2px;max-width:280px}
+.meter{height:6px;border-radius:99px;background:var(--line);overflow:hidden;margin-top:14px}
+.meter.thin{height:4px}
+.meter span{display:block;height:100%;width:0;border-radius:inherit;background:linear-gradient(90deg,#3a3d41,#9a9da2 55%,#d6d8db);transition:width .8s cubic-bezier(.2,.8,.2,1)}
+.idea{grid-template-columns:auto 1fr auto;align-items:center;border:1px solid transparent}
+.idea .idea-body{min-width:0}
+.pos{width:34px;font:700 22px/1 "Bodoni Moda",Georgia,serif;color:var(--soft);text-align:center}
+.medal{position:static;width:36px;height:36px;font-size:16px;box-shadow:0 4px 10px -4px rgba(0,0,0,.4)}
+.podium .idea{grid-template-columns:1fr;padding:22px;gap:14px}
+.podium .rank1{grid-row:span 1;background:linear-gradient(160deg,var(--tint),color-mix(in srgb,#e7c766 10%,var(--tint)))}
+.podium .idea h3{font-size:24px}
+.idea-meta{display:flex;gap:14px;align-items:center;margin-top:8px;font-size:13px;color:var(--soft)}
+.linkish{background:none;border:0;padding:0;color:var(--soft);font:inherit;text-decoration:underline;text-underline-offset:3px;cursor:pointer}.linkish:hover{color:var(--ink)}
+.bet{display:flex;flex-direction:column;align-items:flex-end;gap:10px;min-width:0;text-align:right}
+.podium .bet{flex-direction:row;align-items:center;justify-content:space-between}
+.score{display:flex;align-items:baseline;gap:6px}.score b{font:700 32px/1 "Bodoni Moda",Georgia,serif}.score small{font-size:13px;color:var(--soft)}
+.stepper{display:inline-flex;align-items:center;gap:4px;background:var(--bg);border:1px solid var(--line);border-radius:99px;padding:4px}
+.stepper button{width:38px;height:38px;border-radius:50%;border:0;background:var(--tint);color:var(--ink);font-size:20px;line-height:1;cursor:pointer;transition:transform .15s,background .2s}
+.stepper button[data-n="1"]{background:var(--ink);color:var(--bg)}
+.stepper button:active:not(:disabled){transform:scale(.88)}
+.stepper button:disabled{opacity:.3;cursor:not-allowed}
+.stake{display:flex;gap:3px;min-width:44px;justify-content:center;padding:0 4px}.stake .coin{width:18px;height:18px}.stake i{font-style:normal;color:var(--soft);font-size:14px}
+.stage-tag{align-self:start;font-size:11px;letter-spacing:.08em;text-transform:uppercase;padding:6px 10px;border-radius:99px;background:var(--bg);border:1px solid var(--line);color:var(--soft);white-space:nowrap}
+.ideas-grid .idea{grid-template-columns:1fr;align-items:start}
+.st-building .stage-tag{color:var(--ink)}
+.st-released{background:linear-gradient(160deg,var(--tint),color-mix(in srgb,var(--accent) 8%,var(--tint)))}
+.st-pending{background:none;border:1.5px dashed var(--line)}
+.ideas-empty{text-align:center;padding:56px 20px;border:1.5px dashed var(--line);border-radius:28px;margin-top:16px}
+.ideas-empty .big{font:700 96px/1 "Bodoni Moda",Georgia,serif;background:linear-gradient(115deg,#2f3236,#8c8f94 45%,#d4d6d9 55%,#6b6e74);-webkit-background-clip:text;background-clip:text;color:transparent;margin-bottom:8px}
+.ideas-empty p{color:var(--soft);margin-bottom:20px}
+.sheet.propose textarea{resize:vertical}.count{display:block;text-align:right;color:var(--soft);font-size:12px;margin-top:4px}
+.row-end{display:flex;justify-content:flex-end;gap:10px;margin-top:8px}
+@keyframes bump{0%{transform:scale(1)}35%{transform:scale(1.025)}100%{transform:scale(1)}}
+@keyframes drop{0%{transform:translateX(0)}30%{transform:translateX(-4px)}60%{transform:translateX(3px)}100%{transform:translateX(0)}}
+@keyframes flash{0%,100%{box-shadow:none}30%{box-shadow:0 0 0 3px var(--accent)}}
+.bumped{animation:bump .45s ease}.bumped .stake .coin:last-child{animation:bump .45s ease}.dropped{animation:drop .35s ease}.flash{animation:flash 1.6s ease 2}
+@media (prefers-reduced-motion:reduce){.bumped,.dropped,.flash,.meter span{animation:none;transition:none}}
+@media (max-width:820px){.ideas-hero{grid-template-columns:1fr;gap:24px;padding-top:16px}.game-bar{position:static}
+ .idea{grid-template-columns:auto 1fr;padding:18px}.idea .bet{grid-column:1/-1;flex-direction:row;align-items:center;justify-content:space-between}
+ .podium .idea{grid-template-columns:auto 1fr}.podium .idea .medal{align-self:start}}
+.ideas-hero h1{font-family:"Bodoni Moda",Georgia,serif;font-weight:700;letter-spacing:-.03em}
+.idea-sheet textarea{resize:vertical}
+.game-bar{margin-bottom:28px}
+dialog.sheet,dialog.lightbox{margin:auto}

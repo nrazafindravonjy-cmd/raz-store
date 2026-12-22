@@ -315,43 +315,67 @@ async function powSolve(c, bits) { // cherche un nombre dont l'empreinte SHA-256
 async function ideasPage() {
   if (location.pathname === '/bientot') history.replaceState(null, '', '/idees');
   let st = await api('/api/ideas');
-  const days = () => Math.max(1, Math.ceil((new Date(st.season.endsAt) - Date.now()) / 864e5));
-  const ideaCard = (i, rank) => `<article class="idea${rank ? ' rank' + rank : ''}" data-id="${i.id}">
-      ${rank ? `<span class="medal" aria-label="#${rank}">${rank}</span>` : ''}
-      <div class="idea-body"><h3>${esc(i.title)}</h3><p>${esc(i.pitch)}</p>${i.author ? `<small class="muted">${T.by(esc(i.author))}</small>` : ''}</div>
-      ${i.stage === 'open' ? `<div class="bet"><b>${i.score}</b><small>${T.tokensN(i.score).replace(/^\d+\s*/, '')}</small>${i.mine ? `<small class="mine">${T.yourTokens(i.mine)}</small>` : ''}
-        <div class="bet-btns"><button class="btn ghost small" data-n="-1" aria-label="${T.removeToken}" ${i.mine ? '' : 'disabled'}>−</button><button class="btn primary small" data-n="1" aria-label="${T.addToken}" ${st.tokensLeft ? '' : 'disabled'}>+</button></div></div>`
-      : i.stage === 'released' && i.appId ? `<a class="btn ghost small" href="/app/${i.appId}">${T.seeTheApp}</a>` : ''}</article>`;
+  const season = () => { const end = new Date(st.season.endsAt), start = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth() - 3, 1));
+    return { days: Math.max(1, Math.ceil((end - Date.now()) / 864e5)), pct: Math.min(100, Math.max(2, (Date.now() - start) / (end - start) * 100)) }; };
+  const stepper = i => `<div class="stepper" role="group" aria-label="${T.betHint}">
+      <button data-n="-1" aria-label="${T.removeToken}" ${i.mine ? '' : 'disabled'}>−</button>
+      <span class="stake" aria-live="polite">${Array.from({ length: Math.max(i.mine, 0) }, () => COIN(true)).join('') || '<i>0</i>'}</span>
+      <button data-n="1" aria-label="${T.addToken}" ${st.tokensLeft ? '' : 'disabled'} title="${st.tokensLeft ? T.addToken : T.noTokens}">+</button></div>`;
+  const card = (i, rank, top) => {
+    const pct = top ? Math.round(i.score / top * 100) : 0, tag = { pending: T.pendingTag, building: T.buildingTag, released: T.releasedTag }[i.stage];
+    return `<article class="idea st-${i.stage}${rank && rank < 4 && i.score > 0 ? ' rank' + rank : ''}" id="i-${i.id}" data-id="${i.id}">
+      ${rank ? `<span class="${rank < 4 && i.score > 0 ? 'medal' : 'pos'}">${rank}</span>` : tag ? `<span class="stage-tag">${tag}</span>` : ''}
+      <div class="idea-body"><h3>${esc(i.title)}</h3><p>${esc(i.pitch)}</p>
+        <div class="idea-meta">${i.author ? `<span>${T.by(esc(i.author))}</span>` : ''}
+        ${i.stage !== 'pending' ? `<button class="linkish" data-share>${T.share}</button>` : ''}</div>
+        ${i.stage === 'open' ? `<div class="meter"><span data-w="${pct}"></span></div>` : ''}</div>
+      ${i.stage === 'open' ? `<div class="bet"><div class="score"><b>${i.score}</b><small>${T.tokensN(i.score).replace(/^\d+\s*/, '')}</small></div>${stepper(i)}</div>`
+        : i.stage === 'released' && i.appId ? `<a class="btn primary small" href="/app/${i.appId}">${T.seeTheApp}</a>` : ''}</article>`;
+  };
+  const openForm = () => {
+    const d = dialog('sheet idea-sheet', `<form method="dialog" class="form" id="pform"><h2>${T.propose}</h2>
+      <label>${T.ideaTitle}<input name="title" maxlength="60" required minlength="3" placeholder="${T.ideaTitlePh}"></label>
+      <label>${T.ideaPitch}<textarea name="pitch" rows="4" maxlength="400" required minlength="10" placeholder="${T.ideaPitchPh}"></textarea><small class="count">${T.charsLeft(400)}</small></label>
+      <label>${T.ideaAuthor}<input name="author" maxlength="30" autocomplete="given-name"></label>
+      <div class="row-end"><button type="button" class="btn ghost" value="cancel" data-close>${T.close}</button><button class="btn primary" data-send>${T.send}</button></div></form>`);
+    const f = d.querySelector('form'), btn = f.querySelector('[data-send]');
+    f.pitch.oninput = () => f.querySelector('.count').textContent = T.charsLeft(400 - f.pitch.value.length);
+    f.querySelector('[data-close]').onclick = () => d.close();
+    f.onsubmit = async e => { e.preventDefault(); btn.disabled = true; btn.textContent = T.checkingBot;
+      try { const { c, bits } = await api('/api/ideas/challenge'), nonce = await powSolve(c, bits);
+        st = await api('/api/ideas', { method: 'POST', json: { title: f.title.value, pitch: f.pitch.value, author: f.author.value, c, nonce } });
+        d.close(); toast(T.ideaSent); render(); }
+      catch (err) { toast(err.message); btn.disabled = false; btn.textContent = T.send; } };
+    f.title.focus();
+  };
   const render = () => {
-    const open = st.ideas.filter(i => i.stage === 'open'), podium = open.filter(i => i.score > 0).slice(0, 3), rest = open.filter(i => !podium.includes(i));
-    const building = st.ideas.filter(i => i.stage === 'building'), released = st.ideas.filter(i => i.stage === 'released'), pending = st.ideas.filter(i => i.stage === 'pending');
-    const won = released.some(i => i.proposedByMe);
-    view.innerHTML = `<section class="intro ideas-intro"><h1>${T.ideasH}</h1><p class="desc mt">${T.ideasLead}</p></section>
+    const open = st.ideas.filter(i => i.stage === 'open'), top = open[0]?.score || 0, podium = open.filter(i => i.score > 0).slice(0, 3), rest = open.slice(podium.length);
+    const by = s => st.ideas.filter(i => i.stage === s), won = by('released').some(i => i.proposedByMe), se = season();
+    const sec = (title, list, cls = 'ideas-grid', rank) => list.length ? `<section class="ideas-sec"><h2>${title}</h2><div class="${cls}">${list.map((i, k) => card(i, rank ? rank + k : 0, top)).join('')}</div></section>` : '';
+    view.innerHTML = `<section class="ideas-hero"><div><p class="eyebrow">${T.seasonOf(st.season.id.replace('-T', ' · T'))}</p><h1>${T.ideasH}</h1><p class="desc">${T.ideasLead}</p></div>
+        <ol class="how">${[[T.how1, T.how1t], [T.how2, T.how2t], [T.how3, T.how3t]].map(([h, t], k) => `<li><span>${k + 1}</span><div><b>${h}</b><small>${t}</small></div></li>`).join('')}</ol></section>
       ${won ? `<p class="banner win">${T.youWon}</p>` : ''}
       <section class="game-bar">
         <div class="tokens"><div class="coins">${Array.from({ length: st.tokens }, (_, k) => COIN(k < st.tokensLeft)).join('')}</div><div><span>${T.tokensLeft(st.tokensLeft, st.tokens)}</span><small>${T.tokensBack}</small></div></div>
-        <div class="season"><b>${T.seasonEnds(days())}</b>${st.lastWinner ? `<small>${T.lastWinner(esc(st.lastWinner.title), st.lastWinner.author ? esc(st.lastWinner.author) : '')}</small>` : ''}</div>
-        <button class="btn primary" id="proposeBtn">${T.propose}</button>
+        <div class="season"><b>${T.seasonEnds(se.days)}</b><div class="meter thin"><span data-w="${se.pct}"></span></div>${st.lastWinner ? `<small>${T.lastWinner(esc(st.lastWinner.title), st.lastWinner.author ? esc(st.lastWinner.author) : '')}</small>` : ''}</div>
+        <button class="btn primary" data-propose>${T.propose}</button>
       </section>
-      <form class="form propose" id="pform" hidden><label>${T.ideaTitle}<input name="title" maxlength="60" required placeholder="${T.ideaTitlePh}"></label>
-        <label>${T.ideaPitch}<textarea name="pitch" rows="3" maxlength="400" required placeholder="${T.ideaPitchPh}"></textarea></label>
-        <label>${T.ideaAuthor}<input name="author" maxlength="30" autocomplete="given-name"></label><p><button class="btn primary">${T.send}</button></p></form>
-      ${podium.length ? `<section class="ideas-sec"><h2>${T.podium}</h2><div class="podium">${podium.map((i, k) => ideaCard(i, k + 1)).join('')}</div></section>` : ''}
-      <section class="ideas-sec"><h2>${T.inRace}</h2><div class="ideas-list">${rest.map(i => ideaCard(i)).join('') || (podium.length ? '' : `<p class="empty">${T.noIdeas}</p>`)}</div></section>
-      ${building.length ? `<section class="ideas-sec"><h2>${T.building}</h2><div class="ideas-grid">${building.map(i => ideaCard(i)).join('')}</div></section>` : ''}
-      ${released.length ? `<section class="ideas-sec"><h2>${T.released}</h2><div class="ideas-grid">${released.map(i => ideaCard(i)).join('')}</div></section>` : ''}
-      ${pending.length ? `<section class="ideas-sec"><h2>${T.pendingMine}</h2><div class="ideas-grid">${pending.map(i => ideaCard(i)).join('')}</div></section>` : ''}`;
-    $('#proposeBtn').onclick = () => { const f = $('#pform'); f.hidden = !f.hidden; if (!f.hidden) f.title.focus(); };
-    $('#pform').onsubmit = async e => {
-      e.preventDefault(); const f = e.target, b = f.querySelector('button'); b.disabled = true; b.textContent = T.checkingBot;
-      try { const { c, bits } = await api('/api/ideas/challenge'), nonce = await powSolve(c, bits);
-        st = await api('/api/ideas', { method: 'POST', json: { title: f.title.value, pitch: f.pitch.value, author: f.author.value, c, nonce } }); toast(T.ideaSent); render(); }
-      catch (err) { toast(err.message); b.disabled = false; b.textContent = T.send; }
+      ${open.length ? sec(T.podium, podium, 'podium', 1) + sec(podium.length ? T.inRace : T.rankSort, rest, 'ideas-list', podium.length + 1)
+        : `<section class="ideas-empty"><p class="big">?</p><p>${T.noIdeas}</p><button class="btn primary" data-propose>${T.emptyCta}</button></section>`}
+      ${sec(T.building, by('building'))}${sec(T.released, by('released'))}${sec(T.pendingMine, by('pending'))}`;
+    requestAnimationFrame(() => view.querySelectorAll('[data-w]').forEach(m => m.style.width = m.dataset.w + '%'));
+    view.querySelectorAll('[data-propose]').forEach(b => b.onclick = openForm);
+    view.onclick = async e => {
+      const sh = e.target.closest('[data-share]'), step = e.target.closest('.stepper [data-n]');
+      if (sh) { const id = sh.closest('.idea').dataset.id, it = st.ideas.find(x => x.id === id), url = location.origin + '/idees#i-' + id;
+        if (navigator.share) navigator.share({ title: it.title, text: it.pitch, url }).catch(() => {}); else { await navigator.clipboard.writeText(url); toast(T.copied); } }
+      if (step && !step.disabled) { const id = step.closest('.idea').dataset.id; step.disabled = true; navigator.vibrate?.(12);
+        try { st = await api(`/api/ideas/${id}/vote`, { method: 'POST', json: { n: +step.dataset.n } }); render();
+          const el = document.getElementById('i-' + id); el?.classList.add(+step.dataset.n > 0 ? 'bumped' : 'dropped'); }
+        catch (err) { toast(err.message); step.disabled = false; } }
     };
-    view.querySelectorAll('.bet-btns').forEach(g => g.onclick = async e => {
-      const btn = e.target.closest('[data-n]'); if (!btn) return; const id = btn.closest('.idea').dataset.id;
-      try { st = await api(`/api/ideas/${id}/vote`, { method: 'POST', json: { n: +btn.dataset.n } }); render(); } catch (err) { toast(err.message); }
-    });
+    const h = location.hash && document.getElementById(location.hash.slice(1)); if (h && !render.done) { h.scrollIntoView({ block: 'center' }); h.classList.add('flash'); }
+    render.done = true;
   };
   render();
 }
