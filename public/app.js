@@ -115,7 +115,8 @@ function accentFrom(img) {
 async function detail(id) {
   let a;
   view.innerHTML = `<a class="back" href="/">${T.back}</a><section class="head sk"><div class="icon"></div><div><i></i><i></i></div></section>`;
-  try { a = await api('/api/apps/' + id + (BETA ? '?beta=' + encodeURIComponent(BETA) : '')); }
+  try { a = BETA ? await api('/api/apps/' + id + '?beta=' + encodeURIComponent(BETA))
+    : await Promise.all([api(`/api/apps/${id}?pub=1`), api(`/api/apps/${id}/mine`).catch(() => ({ mine: null }))]).then(([d, m]) => ({ ...d, mine: m.mine })); }
   catch { view.innerHTML = `<a class="back" href="/">${T.back}</a><p class="empty">${T.notFound}</p>`; return; }
   document.title = a.name + ' — RAZ Store';
   const best = bestBuild(a.builds), others = a.builds.filter(b => b !== best);
@@ -314,6 +315,8 @@ async function powSolve(c, bits) { // cherche un nombre dont l'empreinte SHA-256
 }
 async function ideasPage() {
   if (location.pathname === '/bientot') history.replaceState(null, '', '/idees');
+  // titre affiché tout de suite, pendant que les jetons du visiteur arrivent
+  view.innerHTML = `<section class="ideas-hero"><div><p class="eyebrow">&nbsp;</p><h1>${T.ideasH}</h1><p class="desc">${T.ideasLead}</p></div></section><section class="game-bar sk"></section>`;
   let st = await api('/api/ideas');
   const season = () => { const end = new Date(st.season.endsAt), start = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth() - 3, 1));
     return { days: Math.max(1, Math.ceil((end - Date.now()) / 864e5)), pct: Math.min(100, Math.max(2, (Date.now() - start) / (end - start) * 100)) }; };

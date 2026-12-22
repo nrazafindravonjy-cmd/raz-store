@@ -492,13 +492,19 @@ const configOf = () => ({ vapidKey: VAPID.publicKey, email: !!(SMTP_URL && MAIL_
 const publicApps = async () => Promise.all((await q('SELECT * FROM apps WHERE draft=0 ORDER BY updated_at DESC').all()).map(a => pubApp(a)));
 on('GET', '/api/config', (req, res) => json(res, 200, configOf()));
 on('GET', '/api/apps', async (req, res) => json(res, 200, await publicApps()));
+// Fiche publique (identique pour tous : mise en cache par le CDN avec ?pub=1) ; l'avis du visiteur est servi à part (/mine)
+async function appDetail(a, req, beta) {
+  const [reviews, idea] = await Promise.all([q("SELECT stars, comment, reply, reply_at replyAt, created_at createdAt FROM reviews WHERE app_id=? AND approved=1 AND comment<>'' ORDER BY created_at DESC LIMIT 30").all(a.id),
+    q("SELECT author FROM ideas WHERE app_id=? AND stage='released' AND author<>'' LIMIT 1").get(a.id)]);
+  return { ...await pubApp(a, { full: true, beta }), reviews, preview: !!a.draft, ideaBy: idea?.author || null };
+}
+const mineOf = async (id, req) => await q('SELECT stars, comment, approved FROM reviews WHERE app_id=? AND voter=?').get(id, voterId(req)) || null;
 on('GET', '/api/apps/:id', async (req, res, id) => {
   const a = await getApp(id); if (!await canSee(a, req)) return json(res, 404, { error: 'App introuvable' });
-  const reviews = await q("SELECT stars, comment, reply, reply_at replyAt, created_at createdAt FROM reviews WHERE app_id=? AND approved=1 AND comment<>'' ORDER BY created_at DESC LIMIT 30").all(id);
-  const mine = await q('SELECT stars, comment, approved FROM reviews WHERE app_id=? AND voter=?').get(id, voterId(req));
-  const idea = await q("SELECT author FROM ideas WHERE app_id=? AND stage='released' AND author<>'' LIMIT 1").get(id);
-  json(res, 200, { ...await pubApp(a, { full: true, beta: betaOk(a, req) || await isAdmin(req) }), reviews, mine: mine || null, preview: !!a.draft, ideaBy: idea?.author || null });
+  const d = await appDetail(a, req, betaOk(a, req) || await isAdmin(req));
+  json(res, 200, qs(req).get('pub') === '1' ? d : { ...d, mine: await mineOf(id, req) });
 });
+on('GET', '/api/apps/:id/mine', async (req, res, id) => json(res, 200, { mine: isId(id) ? await mineOf(id, req) : null }));
 on('GET', '/api/hashes', async (req, res) => json(res, 200, await q(`SELECT a.name app, a.id appId, v.version, v.platform, v.sha256, v.filename FROM versions v JOIN apps a ON a.id=v.app_id
   WHERE a.draft=0 AND v.published_at<=? AND v.scan_status<>'flagged'`).all(now()), { 'Cache-Control': 'no-cache' }));
 on('GET', '/api/apps/:id/latest', async (req, res, id) => {
@@ -1062,7 +1068,8 @@ async function appPage(req, res, a0, p) {
     inLanguage: lg, operatingSystem: builds.map(b => b.platform === 'Web' ? L.browser : b.platform).join(', ') || undefined,
     softwareVersion: builds[0]?.version, image: a.icon ? `${o}/icon/${a.id}` : undefined, offers: { '@type': 'Offer', price: '0', priceCurrency: 'EUR' },
     aggregateRating: +r.n ? { '@type': 'AggregateRating', ratingValue: r.avg, ratingCount: r.n } : undefined };
-  page(req, res, 'index.html', { title: `${a.name} — RAZ Store`, description: summary(a) || L.dl(a.name), path: `/app/${a.id}`,
+  const boot = a0.draft ? null : { [`/api/apps/${a.id}?pub=1`]: await appDetail(a0, req, false), '/api/config': configOf() };
+  page(req, res, 'index.html', { boot, title: `${a.name} — RAZ Store`, description: summary(a) || L.dl(a.name), path: `/app/${a.id}`,
     body: `<h1>${escHtml(a.name)}</h1>${a.tagline ? `<p>${escHtml(a.tagline)}</p>` : ''}${paras(a.description)}<p><a href="${langUrl('/', lg)}">RAZ Store</a></p>`,
     image: a.icon ? '/icon/' + a.id : null, ld, noindex: !!a.draft || qs(req).has('beta'), feed: `/feed/${a.id}` });
 }
@@ -1106,7 +1113,8 @@ const EDGE_FOREVER = /^\/(?:shot\/[a-f0-9]{12}|icon\/[a-f0-9]{12})$/;
 function edgeCache(req, res, pathname) {
   if (!CLOUD || !['GET', 'HEAD'].includes(req.method) || cookie(req).sid || qs(req).has('beta')) return;
   const forever = EDGE_FOREVER.test(pathname) && (pathname.startsWith('/shot/') || qs(req).has('v'));
-  if (!forever && !EDGE_PAGES.test(pathname)) return;
+  const pubApp = /^\/api\/apps\/[a-f0-9]{12}$/.test(pathname) && qs(req).get('pub') === '1';
+  if (!forever && !pubApp && !EDGE_PAGES.test(pathname)) return;
   const write = res.writeHead.bind(res);
   res.writeHead = (code, ...rest) => {
     const h = rest.find(x => x && typeof x === 'object') || {};
