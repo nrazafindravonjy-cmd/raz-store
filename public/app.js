@@ -8,7 +8,7 @@ function chrome() {
   document.querySelectorAll('[data-t]').forEach(el => el.textContent = T[el.dataset.t]);
   const sel = $('#lang');
   sel.innerHTML = Object.entries(I18N).map(([k, v]) => `<option value="${k}" ${k === LANG ? 'selected' : ''}>${v._name}</option>`).join('');
-  sel.onchange = () => { localStorage.setItem('lang', sel.value); location.reload(); };
+  sel.onchange = () => { localStorage.setItem('lang', sel.value); const u = new URL(location.href); if (sel.value === 'fr') u.searchParams.delete('lang'); else u.searchParams.set('lang', sel.value); location.href = u; };
 }
 const fresh = a => Date.now() - new Date(a.updatedAt) < 7 * 864e5 && new Date(a.updatedAt) - new Date(a.createdAt) > 3600e3;
 const card = a => `<a class="item" href="/app/${a.id}">${iconHtml(a)}

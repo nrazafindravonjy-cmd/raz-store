@@ -28,6 +28,7 @@ function localize(d) {
   const one = o => {
     if (!o || typeof o !== 'object') return o;
     const t = o.i18n?.[LANG]; if (t) for (const [k, v] of Object.entries(t)) if (v) o[k] = v;
+    if (Array.isArray(o.versions)) for (const v of o.versions) if (v.notesI18n?.[LANG]) v.notes = v.notesI18n[LANG];
     if (o.category && T.cats?.[o.category]) o.category = T.cats[o.category];
     if (Array.isArray(o.shots) && o.shotLangs) { const L = o.shotLangs, mine = o.shots.filter(s => L[s] === LANG), neutral = o.shots.filter(s => !L[s]);
       o.shots = mine.length ? mine : neutral.length ? neutral : o.shots.filter(s => L[s] === 'fr').length ? o.shots.filter(s => L[s] === 'fr') : o.shots; }

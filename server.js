@@ -103,9 +103,9 @@ const init = () => ready ||= (async () => {
   const add = async (t, c, def) => { const have = await cols(t); if (have.length && !have.includes(c)) await db.exec(`ALTER TABLE ${t} ADD COLUMN ${c} ${def}`); };
   for (const [t, c, d] of [['apps', 'slug', 'TEXT'], ['apps', 'featured', 'INTEGER DEFAULT 0'], ['apps', 'draft', 'INTEGER DEFAULT 0'], ['apps', 'github_repo', 'TEXT'],
     ['apps', 'beta_token', 'TEXT'], ['apps', 'video', 'TEXT'], ['versions', 'channel', "TEXT DEFAULT 'stable'"], ['versions', 'published_at', 'TEXT'],
-    ['versions', 'notified', 'INTEGER DEFAULT 0'], ['versions', 'url', 'TEXT'], ['reviews', 'reply', 'TEXT'], ['reviews', 'reply_at', 'TEXT'], ['apps', 'i18n', 'TEXT'], ['shots', 'lang', 'TEXT']]) await add(t, c, d);
+    ['versions', 'notified', 'INTEGER DEFAULT 0'], ['versions', 'url', 'TEXT'], ['reviews', 'reply', 'TEXT'], ['reviews', 'reply_at', 'TEXT'], ['apps', 'i18n', 'TEXT'], ['shots', 'lang', 'TEXT'], ['versions', 'notes_i18n', 'TEXT']]) await add(t, c, d);
   await db.exec(SCHEMA);
-  for (const [t, c] of [['apps', 'i18n'], ['shots', 'lang']]) await add(t, c, 'TEXT');
+  for (const [t, c] of [['apps', 'i18n'], ['shots', 'lang'], ['versions', 'notes_i18n']]) await add(t, c, 'TEXT');
   await db.exec('UPDATE versions SET published_at=created_at WHERE published_at IS NULL; UPDATE versions SET notified=1 WHERE notified IS NULL');
   // Anciennes images (v4 et avant) : copiées du disque vers la base
   if (!CLOUD) for (const [dir, rows] of [['icons', await db.all('SELECT icon f FROM apps WHERE icon IS NOT NULL')], ['shots', await db.all('SELECT file f FROM shots')]])
@@ -256,7 +256,7 @@ const canSee = async (a, req) => !!a && (!a.draft || await isAdmin(req));
 
 // ---------- Mise en forme ----------
 const pubVersion = v => ({ id: v.id, version: v.version, platform: v.platform, channel: v.channel, filename: v.filename, size: v.size, sha256: v.sha256,
-  signature: v.signature, cert: v.cert_sha256, notes: v.notes, scan: { status: v.scan_status, ...JSON.parse(v.scan_detail || '{}') }, external: !!v.url,
+  signature: v.signature, cert: v.cert_sha256, notes: v.notes, notesI18n: JSON.parse(v.notes_i18n || '{}'), scan: { status: v.scan_status, ...JSON.parse(v.scan_detail || '{}') }, external: !!v.url,
   createdAt: v.published_at || v.created_at, scheduled: !isLive(v) ? v.published_at : undefined });
 const ratingOf = id => q('SELECT ROUND(AVG(stars),1) avg, COUNT(*) n FROM reviews WHERE app_id=?').get(id);
 // Traductions du contenu : { en: { tagline, description }, mg: {…}, fr: {…} } ; le texte de base sert de repli
@@ -285,17 +285,44 @@ async function countDownload(req, appId) {
 }
 
 // ---------- Abonnés : notification d'une nouvelle version ----------
+// Textes produits par le serveur (pages, e-mails, balises pour les moteurs de recherche), en trois langues
+const STR = {
+  fr: { avail: t => `${t} est disponible`, availLong: t => `${t} est disponible sur RAZ Store.`, newVer: 'Nouvelle version disponible', unsub: 'Se désabonner',
+    confirmSubj: n => `Confirmez votre abonnement à ${n}`, confirmText: (n, u) => `Pour recevoir un email à chaque nouvelle version de ${n}, confirmez ici :\n${u}\n\nSi vous n'avez rien demandé, ignorez ce message.`,
+    confirmed: 'Abonnement confirmé', confirmedT: 'Vous recevrez un email à chaque nouvelle version.', badLink: 'Lien invalide', badLinkT: 'Ce lien a expiré.',
+    unsubbed: 'Désabonné', unsubbedT: 'Vous ne recevrez plus d’emails pour cette app.', back: 'Retour au store', notFound: 'Introuvable', appNotFound: 'App introuvable',
+    homeD: 'Apps That Matter : mes applications Android et web, vérifiées, signées et analysées par antivirus avant d’arriver chez vous.', dl: n => `Téléchargez ${n}, vérifiée et signée.`, browser: 'Navigateur web',
+    spa: { '/idees': ['Idées', 'Proposez l’app dont vous avez besoin et misez vos jetons sur les idées des autres : la gagnante de la saison sera construite.'], '/dev': ['Le développeur', 'Qui publie ces applications, et comment vérifier que ce sont bien les miennes.'],
+      '/transparence': ['Journal public', 'Chaque publication et chaque retrait, horodatés, chaînés et signés.'], '/hors-ligne': ['Pack hors-ligne', 'Téléchargez plusieurs apps en un fichier et vérifiez un fichier reçu, même sans internet.'] } },
+  en: { avail: t => `${t} is available`, availLong: t => `${t} is available on RAZ Store.`, newVer: 'New version available', unsub: 'Unsubscribe',
+    confirmSubj: n => `Confirm your subscription to ${n}`, confirmText: (n, u) => `To get an email for every new version of ${n}, confirm here:\n${u}\n\nIf you didn't ask for this, ignore this message.`,
+    confirmed: 'Subscription confirmed', confirmedT: 'You will get an email for every new version.', badLink: 'Invalid link', badLinkT: 'This link has expired.',
+    unsubbed: 'Unsubscribed', unsubbedT: 'You will no longer get emails for this app.', back: 'Back to the store', notFound: 'Not found', appNotFound: 'App not found',
+    homeD: 'Apps That Matter: my Android and web apps, verified, signed and scanned by antivirus before they reach you.', dl: n => `Download ${n}, verified and signed.`, browser: 'Web browser',
+    spa: { '/idees': ['Ideas', 'Suggest the app you need and bet your tokens on other people’s ideas: the season’s winner gets built.'], '/dev': ['The developer', 'Who publishes these apps, and how to check they really are mine.'],
+      '/transparence': ['Public log', 'Every release and every removal, timestamped, chained and signed.'], '/hors-ligne': ['Offline pack', 'Download several apps in one file and check a file you received, even without internet.'] } },
+  mg: { avail: t => `Efa misy i ${t}`, availLong: t => `Efa misy ao amin'ny RAZ Store i ${t}.`, newVer: 'Misy dikan-teny vaovao', unsub: 'Hiala amin’ny famandrihana',
+    confirmSubj: n => `Hamafiso ny famandrihanao an'i ${n}`, confirmText: (n, u) => `Mba handraisana mailaka isaky ny misy dikan-teny vaovaon'i ${n}, hamafiso eto:\n${u}\n\nRaha tsy nangataka ianao dia aza raharahiana ity hafatra ity.`,
+    confirmed: 'Voamafy ny famandrihana', confirmedT: 'Handray mailaka ianao isaky ny misy dikan-teny vaovao.', badLink: 'Rohy tsy mety', badLinkT: 'Lany daty ity rohy ity.',
+    unsubbed: 'Nialanao ny famandrihana', unsubbedT: 'Tsy handray mailaka momba ity fampiharana ity intsony ianao.', back: 'Hiverina amin’ny store', notFound: 'Tsy hita', appNotFound: 'Tsy hita ny fampiharana',
+    homeD: 'Apps That Matter: ireo fampiharana Android sy web noforoniko, voamarina, voasonia ary nojerena antivirus alohan’ny hahatongavany aminao.', dl: n => `Ampidino i ${n}, voamarina sy voasonia.`, browser: 'Navigateur web',
+    spa: { '/idees': ['Hevitra', 'Atolory ny fampiharana ilainao ary apetraho amin’ny hevitry ny hafa ny jetonao: ny mpandresy amin’ny vanim-potoana no hamboarina.'], '/dev': ['Ny mpamorona', 'Iza no mamoaka ireo fampiharana ireo, ary ahoana no hanamarinana fa ahy tokoa izy ireo.'],
+      '/transparence': ['Diary ho an’ny daholobe', 'Ny famoahana sy fanesorana rehetra, misy daty, mifamatotra ary voasonia.'], '/hors-ligne': ['Pack tsy misy internet', 'Ampidino rakitra iray misy fampiharana maromaro ary hamarino ny rakitra azonao, na tsy misy internet aza.'] } } };
+const S = l => STR[LANGS.includes(l) ? l : 'fr'];
+const loc = (a, l) => { const t = JSON.parse(a.i18n || '{}')[l] || {}; return { ...a, tagline: t.tagline || a.tagline, description: t.description || a.description }; };
+const notesIn = (v, l) => JSON.parse(v.notes_i18n || '{}')[l] || v.notes || '';
 async function notifySubscribers(v) {
   const a = await getApp(v.app_id); if (!a || a.draft) return;
-  const url = `${ORIGIN()}/app/${a.id}`, title = `${a.name} ${v.version}`, body = (v.notes || '').split('\n')[0].slice(0, 120) || 'Nouvelle version disponible';
+  const title = `${a.name} ${v.version}`;
   for (const s of await q('SELECT * FROM subs WHERE app_id=? AND confirmed=1').all(a.id)) {
+    const L = S(s.lang), lq = LANGS.includes(s.lang) && s.lang !== 'fr' ? '?lang=' + s.lang : '', url = `${ORIGIN()}/app/${a.id}${lq}`, notes = notesIn(v, s.lang), body = notes.split('\n')[0].slice(0, 120) || L.newVer;
     try {
       if (s.kind === 'push') {
         const st = await push.send({ endpoint: s.target, keys: JSON.parse(s.keys) }, { title, body, url, icon: a.icon ? `/icon/${a.id}` : '/icon-192.png' }, VAPID, MAIL_FROM ? 'mailto:' + MAIL_FROM : ORIGIN());
         if (st === 404 || st === 410) await q('DELETE FROM subs WHERE id=?').run(s.id);
       } else if (SMTP_URL) {
-        await mail.sendMail(SMTP_URL, { from: MAIL_FROM, to: s.target, subject: `${title} est disponible`,
-          text: `${title} est disponible sur RAZ Store.\n\n${v.notes || ''}\n\n${url}\n\nSe désabonner : ${ORIGIN()}/unsub/${s.id}` });
+        await mail.sendMail(SMTP_URL, { from: MAIL_FROM, to: s.target, subject: L.avail(title),
+          text: `${L.availLong(title)}\n\n${notes}\n\n${url}\n\n${L.unsub} : ${ORIGIN()}/unsub/${s.id}` });
       }
     } catch (e) { console.error('Notification :', e.message); }
   }
@@ -391,7 +418,7 @@ async function fetchRelease(url, max) {
 }
 
 // ---------- Publication d'une version (admin et GitHub) ----------
-async function publishVersion(appId, tmp, filename, { version, notes, webapp, channel = 'stable', publishAt, url } = {}) {
+async function publishVersion(appId, tmp, filename, { version, notes, notesI18n, webapp, channel = 'stable', publishAt, url } = {}) {
   filename = clean(path.basename(filename), 100).replace(/[^\w.\-]/g, '_');
   const ext = path.extname(filename).toLowerCase();
   if (!zip.FORMATS[ext]) throw bad('Format refusé. Acceptés : ' + Object.keys(zip.FORMATS).join(' '));
@@ -414,6 +441,7 @@ async function publishVersion(appId, tmp, filename, { version, notes, webapp, ch
   await q(`INSERT INTO versions(id,app_id,version,platform,filename,ext,size,sha256,signature,cert_sha256,notes,scan_status,created_at,channel,published_at,notified,url)
     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?)`).run(id, appId, clean(version, 20) || '1.0', platform, filename, ext, tmp.size, tmp.sha256,
     crypto.sign(null, Buffer.from(tmp.sha256), signKey).toString('base64'), cert, clean(notes, 4000), 'pending', stamp, channel === 'beta' ? 'beta' : 'stable', when, url || null);
+  if (notesI18n && Object.keys(notesI18n).length) await q('UPDATE versions SET notes_i18n=? WHERE id=?').run(JSON.stringify(notesI18n), id);
   await saveScan(id, s);
   await goLive(true);
   return { id, platform, when };
@@ -489,15 +517,17 @@ on('POST', '/api/apps/:id/subscribe', async (req, res, id) => {
   const ex = await q("SELECT id, confirmed FROM subs WHERE app_id=? AND kind='email' AND target=?").get(id, email);
   if (ex?.confirmed) return json(res, 200, { ok: true, pending: false });
   if (!ex) await q('INSERT INTO subs(id,app_id,kind,target,confirmed,lang,created_at) VALUES(?,?,?,?,0,?,?)').run(sid, id, 'email', email, lang, now());
-  await mail.sendMail(SMTP_URL, { from: MAIL_FROM, to: email, subject: `Confirmez votre abonnement à ${a.name}`,
-    text: `Pour recevoir un email à chaque nouvelle version de ${a.name}, confirmez ici :\n${originOf(req)}/confirm/${ex?.id || sid}\n\nSi vous n'avez rien demandé, ignorez ce message.` });
+  await mail.sendMail(SMTP_URL, { from: MAIL_FROM, to: email, subject: S(lang).confirmSubj(a.name),
+    text: S(lang).confirmText(a.name, `${originOf(req)}/confirm/${ex?.id || sid}`) });
   json(res, 200, { ok: true, pending: true });
 });
 on('POST', '/api/unsubscribe', async (req, res) => { const { endpoint } = await readJson(req, 4096); await q("DELETE FROM subs WHERE kind='push' AND target=?").run(clean(endpoint, 1000)); json(res, 200, { ok: true }); });
-const simplePage = (res, title, text) => { res.writeHead(200, { ...HEADERS, 'Content-Type': 'text/html; charset=utf-8' });
-  res.end(`<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escHtml(title)}</title><link rel="stylesheet" href="/style.css"><main class="wrap msg"><a class="brand" href="/"><span class="wordmark">raz</span></a><h1>${escHtml(title)}</h1><p>${escHtml(text)}</p><p><a class="btn primary" href="/">Retour au store</a></p></main></html>`); };
-on('GET', '/confirm/:id', async (req, res, id) => { const r = /^[a-f0-9]{32}$/.test(id) && await q('UPDATE subs SET confirmed=1 WHERE id=?').run(id); simplePage(res, r?.changes ? 'Abonnement confirmé' : 'Lien invalide', r?.changes ? 'Vous recevrez un email à chaque nouvelle version.' : 'Ce lien a expiré.'); });
-on('GET', '/unsub/:id', async (req, res, id) => { if (/^[a-f0-9]{32}$/.test(id)) await q('DELETE FROM subs WHERE id=?').run(id); simplePage(res, 'Désabonné', 'Vous ne recevrez plus d’emails pour cette app.'); });
+const simplePage = (res, title, text, lang = 'fr') => { res.writeHead(200, { ...HEADERS, 'Content-Type': 'text/html; charset=utf-8' });
+  res.end(`<!doctype html><html lang="${S(lang) === STR[lang] ? lang : 'fr'}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escHtml(title)}</title><link rel="stylesheet" href="/style.css"><main class="wrap msg"><a class="brand" href="/"><span class="wordmark">raz</span></a><h1>${escHtml(title)}</h1><p>${escHtml(text)}</p><p><a class="btn primary" href="/">${escHtml(S(lang).back)}</a></p></main></html>`); };
+on('GET', '/confirm/:id', async (req, res, id) => { const ok = /^[a-f0-9]{32}$/.test(id), sub = ok && await q('SELECT lang FROM subs WHERE id=?').get(id), r = ok && await q('UPDATE subs SET confirmed=1 WHERE id=?').run(id), l = sub?.lang || reqLang(req), L = S(l);
+  simplePage(res, r?.changes ? L.confirmed : L.badLink, r?.changes ? L.confirmedT : L.badLinkT, l); });
+on('GET', '/unsub/:id', async (req, res, id) => { const ok = /^[a-f0-9]{32}$/.test(id), sub = ok && await q('SELECT lang FROM subs WHERE id=?').get(id), l = sub?.lang || reqLang(req);
+  if (ok) await q('DELETE FROM subs WHERE id=?').run(id); simplePage(res, S(l).unsubbed, S(l).unsubbedT, l); });
 
 // Feuille de route : apps à venir
 // ---------- Jeu des idées ----------
@@ -846,7 +876,7 @@ on('POST', '/api/admin/apps', async (req, res) => {
   let pub = null;
   if (tmp) {
     try { pub = await publishVersion(id, tmp, source ? decodeURIComponent(source.split('/').pop()) : String(f('filename') || ''),
-      { version: f('version'), notes: f('notes'), webapp: f('webapp') === '1', channel: f('channel'), publishAt: f('publishAt'), url: source || null }); }
+      { version: f('version'), notes: f('notes'), notesI18n: Object.fromEntries(['en', 'mg'].map(l => [l, clean(f('notes_' + l), 4000)]).filter(([, v]) => v)), webapp: f('webapp') === '1', channel: f('channel'), publishAt: f('publishAt'), url: source || null }); }
     catch (e) { if (source) dropTmp(tmp.fp); if (!existing) { await q('DELETE FROM apps WHERE id=?').run(id); await q("DELETE FROM blobs WHERE k LIKE ?").run(`icons/${id}-%`); } throw e; }
   }
   await audit(req, existing ? 'app modifiée' : 'app publiée', `${name}${pub ? ` · ${pub.platform} ${clean(f('version'), 20) || '1.0'}${pub.when > stamp ? ' (programmée ' + pub.when + ')' : ''}` : ''}${draft ? ' · brouillon' : ''}`);
@@ -946,13 +976,18 @@ on('GET', '/api/admin/backup', async (req, res) => {
 const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png',
   '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.woff': 'font/woff', '.txt': 'text/plain; charset=utf-8' };
 const ldJson = obj => `<script type="application/ld+json">${JSON.stringify(obj).replace(/</g, '\\u003c')}</script>`;
+// Langue d'une page : ?lang=en ou ?lang=mg (une adresse par langue, pour que Google indexe chaque version), sinon français
+function reqLang(req) { const l = qs(req).get('lang'); if (LANGS.includes(l)) return l; const c = cookie(req).lang; return LANGS.includes(c) ? c : 'fr'; }
+const langUrl = (p, l) => l === 'fr' ? p : p + (p.includes('?') ? '&' : '?') + 'lang=' + l;
 function page(req, res, file, meta) {
-  const o = originOf(req);
-  const html = fs.readFileSync(path.join(PUBLIC, file), 'utf8').replace('<!--META-->', [
-    `<title>${escHtml(meta.title)}</title>`, `<meta name="description" content="${escHtml(meta.description)}">`, `<link rel="canonical" href="${escHtml(o + meta.path)}">`,
+  const o = originOf(req), l = LANGS.includes(qs(req).get('lang')) ? qs(req).get('lang') : 'fr', self = langUrl(meta.path, l);
+  const alt = meta.noindex ? [] : [...LANGS.map(x => `<link rel="alternate" hreflang="${x}" href="${escHtml(o + langUrl(meta.path, x))}">`), `<link rel="alternate" hreflang="x-default" href="${escHtml(o + meta.path)}">`];
+  const html = fs.readFileSync(path.join(PUBLIC, file), 'utf8').replace('<html lang="fr">', `<html lang="${l}">`).replace('<!--META-->', [
+    `<title>${escHtml(meta.title)}</title>`, `<meta name="description" content="${escHtml(meta.description)}">`, `<link rel="canonical" href="${escHtml(o + self)}">`, ...alt,
+    `<meta property="og:locale" content="${{ fr: 'fr_FR', en: 'en_US', mg: 'mg_MG' }[l]}">`,
     `<meta property="og:type" content="website">`, `<meta property="og:site_name" content="RAZ Store">`,
     `<meta property="og:title" content="${escHtml(meta.title)}">`, `<meta property="og:description" content="${escHtml(meta.description)}">`,
-    `<meta property="og:url" content="${escHtml(o + meta.path)}">`, `<meta property="og:image" content="${escHtml(o + (meta.image || '/icon-512.png'))}">`,
+    `<meta property="og:url" content="${escHtml(o + self)}">`, `<meta property="og:image" content="${escHtml(o + (meta.image || '/icon-512.png'))}">`,
     meta.noindex ? '<meta name="robots" content="noindex">' : '', meta.feed ? `<link rel="alternate" type="application/atom+xml" href="${meta.feed}">` : '',
     `<meta name="twitter:card" content="summary">`, meta.ld ? ldJson(meta.ld) : ''].join('\n'))
     .replace('<main class="wrap" id="view"></main>', `<main class="wrap" id="view">${meta.body || ''}</main>`); // lisible sans JavaScript (moteurs de recherche), remplacé par l'app au chargement
@@ -965,17 +1000,18 @@ const SCHEMA_CAT = { finance: 'FinanceApplication', budget: 'FinanceApplication'
   sport: 'HealthApplication', éducation: 'EducationalApplication', education: 'EducationalApplication', photo: 'MultimediaApplication', musique: 'MultimediaApplication',
   vidéo: 'MultimediaApplication', social: 'SocialNetworkingApplication', voyage: 'TravelApplication', productivité: 'BusinessApplication', 'réseau social': 'SocialNetworkingApplication' };
 const paras = t => String(t || '').split(/\n\s*\n/).map(b => `<p>${escHtml(b).replace(/\n/g, '<br>')}</p>`).join('');
-async function appPage(req, res, a, p) {
+async function appPage(req, res, a0, p) {
+  const lg = LANGS.includes(qs(req).get('lang')) ? qs(req).get('lang') : 'fr', L = S(lg), a = loc(a0, lg);
   const o = originOf(req), builds = latestBuilds(await versionsOf(a.id)).filter(v => v.channel === 'stable');
   // Note publique pour Google : avis des visiteurs seulement (ma propre note n'y figure pas, les avis « auto-attribués » sont proscrits)
   const r = await q("SELECT ROUND(AVG(stars),1) avg, COUNT(*) n FROM reviews WHERE app_id=? AND voter<>'owner'").get(a.id);
   const ld = { '@context': 'https://schema.org', '@type': builds.some(b => b.platform === 'Web') ? 'WebApplication' : 'SoftwareApplication',
     name: a.name, description: a.description || a.tagline || undefined, applicationCategory: SCHEMA_CAT[String(a.category || '').toLowerCase()] || 'UtilitiesApplication', url: o + p,
-    operatingSystem: builds.map(b => b.platform === 'Web' ? 'Navigateur web' : b.platform).join(', ') || undefined,
+    inLanguage: lg, operatingSystem: builds.map(b => b.platform === 'Web' ? L.browser : b.platform).join(', ') || undefined,
     softwareVersion: builds[0]?.version, image: a.icon ? `${o}/icon/${a.id}` : undefined, offers: { '@type': 'Offer', price: '0', priceCurrency: 'EUR' },
     aggregateRating: +r.n ? { '@type': 'AggregateRating', ratingValue: r.avg, ratingCount: r.n } : undefined };
-  page(req, res, 'index.html', { title: `${a.name} — RAZ Store`, description: summary(a) || `Téléchargez ${a.name}, vérifiée et signée.`, path: `/app/${a.id}`,
-    body: `<h1>${escHtml(a.name)}</h1>${a.tagline ? `<p>${escHtml(a.tagline)}</p>` : ''}${paras(a.description)}<p><a href="/">RAZ Store</a></p>`,
+  page(req, res, 'index.html', { title: `${a.name} — RAZ Store`, description: summary(a) || L.dl(a.name), path: `/app/${a.id}`,
+    body: `<h1>${escHtml(a.name)}</h1>${a.tagline ? `<p>${escHtml(a.tagline)}</p>` : ''}${paras(a.description)}<p><a href="${langUrl('/', lg)}">RAZ Store</a></p>`,
     image: a.icon ? '/icon/' + a.id : null, ld, noindex: !!a.draft || qs(req).has('beta'), feed: `/feed/${a.id}` });
 }
 const SPA = { '/idees': ['Idées — RAZ Store', 'Proposez l’app dont vous avez besoin et misez vos jetons sur les idées des autres : la gagnante de la saison sera construite.'],
@@ -984,19 +1020,21 @@ const SPA = { '/idees': ['Idées — RAZ Store', 'Proposez l’app dont vous ave
   '/hors-ligne': ['Pack hors-ligne — RAZ Store', 'Téléchargez plusieurs apps en un fichier et vérifiez un fichier reçu, même sans internet.'] };
 async function serveStatic(req, res, p) {
   const m = p.match(/^\/app\/([a-f0-9]{12})$/);
-  if (m) { const a = await getApp(m[1]); return await canSee(a, req) ? appPage(req, res, a, p) : page(req, res, 'index.html', { title: 'App introuvable — RAZ Store', description: '', path: p, status: 404, noindex: true }); }
-  if (p === '/') { const list = await q('SELECT id, name, tagline, description FROM apps WHERE draft=0 ORDER BY updated_at DESC').all();
-    return page(req, res, 'index.html', { title: 'RAZ Store — Apps That Matter', description: 'Apps That Matter : mes applications Android et web, vérifiées, signées et analysées par antivirus avant d’arriver chez vous.', path: '/',
-    body: `<h1>Apps That <em class="grad">Matter</em></h1><ul>${list.map(a => `<li><a href="/app/${a.id}">${escHtml(a.name)}</a> — ${escHtml(summary(a))}</li>`).join('')}</ul>`,
+  const lg = LANGS.includes(qs(req).get('lang')) ? qs(req).get('lang') : 'fr', L = S(lg);
+  if (m) { const a = await getApp(m[1]); return await canSee(a, req) ? appPage(req, res, a, p) : page(req, res, 'index.html', { title: L.appNotFound + ' — RAZ Store', description: '', path: p, status: 404, noindex: true }); }
+  if (p === '/') { const list = (await q('SELECT id, name, tagline, description, i18n FROM apps WHERE draft=0 ORDER BY updated_at DESC').all()).map(a => loc(a, lg));
+    return page(req, res, 'index.html', { title: 'RAZ Store — Apps That Matter', description: L.homeD, path: '/',
+    body: `<h1>Apps That <em class="grad">Matter</em></h1><ul>${list.map(a => `<li><a href="${langUrl('/app/' + a.id, lg)}">${escHtml(a.name)}</a> — ${escHtml(summary(a))}</li>`).join('')}</ul>`,
     ld: { '@context': 'https://schema.org', '@type': 'WebSite', name: 'RAZ Store', alternateName: 'Apps That Matter', url: originOf(req) + '/' } }); }
   if (p === '/bientot') { res.writeHead(301, { Location: '/idees' }); return res.end(); }
-  if (SPA[p]) return page(req, res, 'index.html', { title: SPA[p][0], description: SPA[p][1], path: p, noindex: CLOUD && p === '/hors-ligne' });
+  if (SPA[p]) return page(req, res, 'index.html', { title: L.spa[p][0] + ' — RAZ Store', description: L.spa[p][1], path: p, noindex: CLOUD && p === '/hors-ligne' });
   if (p === '/admin') return page(req, res, 'admin.html', { title: 'Admin — RAZ Store', description: '', path: p, noindex: true });
   if (p === '/robots.txt') { res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end(`User-agent: *\nDisallow: /admin\nDisallow: /api/\nDisallow: /download/\nDisallow: /play/\nDisallow: /bundle\nSitemap: ${originOf(req)}/sitemap.xml\n`); }
   if (p === '/sitemap.xml') {
     const urls = [['/', today()], ...Object.keys(SPA).filter(u => !(CLOUD && u === '/hors-ligne')).map(u => [u, today()]), ...(await q('SELECT id, updated_at FROM apps WHERE draft=0 ORDER BY updated_at DESC').all()).map(a => [`/app/${a.id}`, a.updated_at.slice(0, 10)])];
     res.writeHead(200, { 'Content-Type': 'application/xml; charset=utf-8' });
-    return res.end(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map(([u, d]) => `<url><loc>${escHtml(originOf(req) + u)}</loc><lastmod>${d}</lastmod></url>`).join('\n')}\n</urlset>\n`);
+    const O = originOf(req), alts = u => LANGS.map(x => `<xhtml:link rel="alternate" hreflang="${x}" href="${escHtml(O + langUrl(u, x))}"/>`).join('') + `<xhtml:link rel="alternate" hreflang="x-default" href="${escHtml(O + u)}"/>`;
+    return res.end(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">\n${urls.flatMap(([u, d]) => LANGS.map(x => `<url><loc>${escHtml(O + langUrl(u, x))}</loc><lastmod>${d}</lastmod>${alts(u)}</url>`)).join('\n')}\n</urlset>\n`);
   }
   // Lien court : /meteo → /app/<id>
   const short = p.match(/^\/([a-z0-9-]{1,30})$/);

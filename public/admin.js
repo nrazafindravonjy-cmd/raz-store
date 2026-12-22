@@ -175,6 +175,7 @@ const FIELDS = cur => `
     <label>Canal<select name="channel"><option value="stable">Stable (public)</option><option value="beta">Bêta (lien secret)</option></select></label></div>
   <label>Publier plus tard (facultatif)<input type="datetime-local" name="publishAt"></label>
   <label>Quoi de neuf <small>(**gras**, \`code\`, listes avec « - », liens https)</small><textarea name="notes" rows="4" maxlength="4000" placeholder="- Corrections&#10;- Nouveautés"></textarea></label>
+  <details class="tr"><summary>Quoi de neuf · traductions</summary><label>Anglais<textarea name="notes_en" rows="3" maxlength="4000"></textarea></label><label>Malgache<textarea name="notes_mg" rows="3" maxlength="4000"></textarea></label></details>
   <input type="hidden" name="iconData">`;
 
 function form(cur) {
