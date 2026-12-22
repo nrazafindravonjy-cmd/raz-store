@@ -116,7 +116,8 @@ async function detail(id) {
   let a;
   view.innerHTML = `<a class="back" href="/">${T.back}</a><section class="head sk"><div class="icon"></div><div><i></i><i></i></div></section>`;
   try { a = BETA ? await api('/api/apps/' + id + '?beta=' + encodeURIComponent(BETA))
-    : await Promise.all([api(`/api/apps/${id}?pub=1`), api(`/api/apps/${id}/mine`).catch(() => ({ mine: null }))]).then(([d, m]) => ({ ...d, mine: m.mine })); }
+    // mon avis n'est demandé que si cet appareil en a déjà laissé un sur cette app (sinon rien à attendre)
+    : await Promise.all([api(`/api/apps/${id}?pub=1`), localStorage.getItem('rev_' + id) ? api(`/api/apps/${id}/mine`).catch(() => ({ mine: null })) : { mine: null }]).then(([d, m]) => ({ ...d, mine: m.mine })); }
   catch { view.innerHTML = `<a class="back" href="/">${T.back}</a><p class="empty">${T.notFound}</p>`; return; }
   document.title = a.name + ' — RAZ Store';
   const best = bestBuild(a.builds), others = a.builds.filter(b => b !== best);
@@ -185,7 +186,7 @@ async function detail(id) {
   $('#rf').onsubmit = async e => {
     e.preventDefault();
     if (!stars) return toast(T.pickRating);
-    try { const r = await api(`/api/apps/${id}/reviews`, { method: 'POST', json: { stars, comment: e.target.comment.value } }); toast(r.moderated ? T.thanksMod : T.thanks); detail(id); }
+    try { const r = await api(`/api/apps/${id}/reviews`, { method: 'POST', json: { stars, comment: e.target.comment.value } }); localStorage.setItem('rev_' + id, '1'); toast(r.moderated ? T.thanksMod : T.thanks); detail(id); }
     catch (err) { toast(err.message); }
   };
   $('#share').onclick = () => shareDialog(a, url);
