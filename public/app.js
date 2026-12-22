@@ -14,6 +14,12 @@ const fresh = a => Date.now() - new Date(a.updatedAt) < 7 * 864e5 && new Date(a.
 const card = a => `<a class="item" href="/app/${a.id}">${iconHtml(a)}
   <div><h3>${esc(a.name)}${fresh(a) ? ` <span class="pill">${T.updatedBadge}</span>` : ''}</h3><p>${esc(a.tagline || a.category)}</p></div>
   <div class="mini">${a.rating ? `<span class="star">★ ${fmtRating(a.rating)}</span>` : ''}<span>${esc(a.builds.map(b => b.platform).join(' · '))}</span></div></a>`;
+// Vitrine : une app en grand format (icône, accroche, capture, téléchargement), pour les catalogues courts
+const showcase = a => { const b = a.builds.length ? bestBuild(a.builds) : null;
+  return `<article class="show"><a class="show-main" href="/app/${a.id}">${iconHtml(a)}<div><h2>${esc(a.name)}</h2><p>${esc(a.tagline || a.category)}</p>
+    <div class="mini">${a.rating ? `<span class="star">★ ${fmtRating(a.rating)}</span>` : ''}<span>${esc(a.category)}</span><span>${esc(a.builds.map(x => x.platform).join(' · '))}</span></div></div></a>
+    ${a.shots?.length ? `<a class="show-shot" href="/app/${a.id}" tabindex="-1" aria-hidden="true"><img src="/shot/${a.shots[0]}" alt="" loading="lazy"></a>` : ''}
+    <div class="cta">${b ? dlButton(b, a.id) : ''}<a class="btn ghost" href="/app/${a.id}">${T.seeApp}</a></div></article>`; };
 const skeleton = n => `<section class="gallery">${'<div class="item sk"><div class="icon"></div><i></i><i></i></div>'.repeat(n)}</section>`;
 
 async function home() {
@@ -33,15 +39,16 @@ async function home() {
       <div class="chips" role="group" aria-label="${T.categories}"><button class="chip" aria-pressed="true" data-c="">${T.all}</button>${cats.map(c => `<button class="chip" aria-pressed="false" data-c="${esc(c)}">${esc(c)}</button>`).join('')}</div>
       <input class="search" type="search" placeholder="${T.search}  /" aria-label="${T.searchLabel}" aria-keyshortcuts="/">
     </div>
-    <section class="gallery" id="gallery" aria-live="polite"></section>
+    <section class="gallery${apps.length < 4 ? ' showcase' : ''}" id="gallery" aria-live="polite"></section>
     <section id="securite" class="cols sec">
       <div><h2>${T.secTitle}</h2><p class="desc">${T.secText}</p></div>
-      <div class="panel">${T.sec.map(([t, d]) => `<div class="check">${CHECK}<div>${t}<small>${d}</small></div></div>`).join('')}</div>
+      <div class="panel">${T.sec.slice(0, 3).map(([t, d]) => `<div class="check">${CHECK}<div>${t}<small>${d}</small></div></div>`).join('')}
+        ${T.sec.length > 3 ? `<details class="more-checks"><summary>${T.secMore(T.sec.length - 3)}</summary>${T.sec.slice(3).map(([t, d]) => `<div class="check">${CHECK}<div>${t}<small>${d}</small></div></div>`).join('')}</details>` : ''}</div>
     </section>`;
   let cat = '', q = '';
   const render = () => {
     const list = apps.filter(a => (!cat || a.category === cat) && `${a.name} ${a.tagline} ${a.category}`.toLowerCase().includes(q));
-    $('#gallery').innerHTML = list.map(card).join('') || `<p class="empty">${apps.length ? T.noResult : T.soon}</p>`;
+    $('#gallery').innerHTML = (apps.length < 4 ? list.map(showcase) : list.map(card)).join('') || `<p class="empty">${apps.length ? T.noResult : T.soon}</p>`;
   };
   view.querySelector('.chips').onclick = e => {
     const b = e.target.closest('.chip'); if (!b) return;
@@ -114,14 +121,15 @@ async function detail(id) {
     <section class="head">${iconHtml(a)}
       <div><h1>${esc(a.name)}</h1><p class="tag">${esc(a.tagline || a.category)}</p>
         <div class="cta" id="cta">${best ? dlButton(best, a.id) : `<span class="muted">${T.soonAvail}</span>`}
-          <button class="btn ghost" id="share">${T.share}</button>${pushOk || CONFIG.email ? `<button class="btn ghost" id="follow">${T.follow}</button>` : ''}<button class="btn ghost" id="report">${T.report}</button></div>
+          <button class="btn ghost" id="share">${T.share}</button>
+          <details class="more"><summary class="btn ghost">${T.more}</summary><div class="menu">${pushOk || CONFIG.email ? `<button type="button" id="follow">${T.follow}</button>` : ''}<button type="button" id="report">${T.report}</button></div></details></div>
         ${others.length ? `<p class="also">${T.alsoIn} ${others.map(b => `<a ${linkFor(b, a.id)}>${b.platform === 'Web' ? T.inBrowser : T.forP(esc(b.platform))}</a>`).join(', ')}</p>` : ''}
         ${best && myPlatform && !['Autre', 'Web', myPlatform].includes(best.platform) && !(android && !isMobile) ? `<p class="also">${T.notFor(esc(myPlatform))}</p>` : ''}</div>
       ${android && !isMobile ? `<aside class="qr"><div class="qr-code">${QR.svg(url)}</div><div><b>${T.phoneTitle}</b><small>${T.phoneText}</small></div></aside>` : ''}
     </section>
     ${a.betaBuilds.length ? `<section class="beta"><b>${T.betaTitle}</b><p>${T.betaText}</p><div class="cta">${a.betaBuilds.map(b => dlButton(b, a.id) .replace(/<\/a>$/, ` · ${esc(b.version)}</a>`)).join('')}</div></section>` : ''}
-    ${android && (myPlatform === 'Android' || !isMobile) ? `<details class="guide"><summary>${T.guideTitle}</summary><ol>${T.guide.map(([t, d]) => `<li><b>${t}</b>${d}</li>`).join('')}</ol></details>` : ''}
     ${a.hasVideo || a.shots.length ? `<div class="shots" aria-label="${T.shots}">${a.hasVideo ? `<video class="demo" src="/video/${a.id}" controls preload="metadata" playsinline aria-label="${T.video}"></video>` : ''}${a.shots.map((s, i) => `<button class="shot" data-i="${i}" aria-label="${T.shotN(i + 1)}"><img src="/shot/${s}" alt="" loading="lazy"></button>`).join('')}</div>` : ''}
+    ${android && (myPlatform === 'Android' || !isMobile) ? `<details class="guide"><summary>${T.guideTitle}</summary><ol>${T.guide.map(([t, d]) => `<li><b>${t}</b>${d}</li>`).join('')}</ol></details>` : ''}
     <section class="stats">
       <div><b>${a.rating ? fmtRating(a.rating) + ' ★' : '—'}</b><span>${T.reviews}</span></div>
       <div><b>${esc(best?.version || '—')}</b><span>${best ? (best.platform === 'Web' ? T.webNoInstall : esc(best.platform) + ' · ' + fmtSize(best.size)) : ''}</span></div>
@@ -129,7 +137,7 @@ async function detail(id) {
     </section>
     <section class="cols">
       <div>
-        <div class="block"><h2>${T.about}</h2>${a.description ? `<div class="desc md">${md(a.description)}</div>` : `<p class="desc">${T.noDesc}</p>`}</div>
+        <div class="block"><h2>${T.about}</h2>${a.description ? `<div class="desc md${a.description.length > 600 ? ' clamp' : ''}" id="about">${md(a.description)}</div>${a.description.length > 600 ? `<button class="link-btn" id="readMore" aria-controls="about" aria-expanded="false">${T.readMore}</button>` : ''}` : `<p class="desc">${T.noDesc}</p>`}</div>
         ${a.versions.length ? `<div class="block"><h2>${T.whatsNew}</h2>${a.versions.slice(0, 6).map(v => `
           <div class="ver"><header><b>${T.versionN(esc(v.version))} <small>· ${esc(v.platform)}${v.channel === 'beta' ? ' · ' + T.betaBadge : ''}</small></b><time>${v.scheduled ? T.scheduled(fmtDate(v.scheduled)) : fmtDate(v.createdAt)}</time></header>
             ${v.notes ? `<div class="md">${md(v.notes)}</div>` : ''}${v.scan.status !== 'flagged' && v.platform !== 'Web' && !v.scheduled && ![...a.builds, ...a.betaBuilds].some(b => b.id === v.id) ? `<a href="/download/${v.id}" download>${T.dlThis}</a>` : ''}</div>`).join('')}</div>` : ''}
@@ -172,8 +180,10 @@ async function detail(id) {
     catch (err) { toast(err.message); }
   };
   $('#share').onclick = () => shareDialog(a, url);
-  $('#report').onclick = () => reportDialog(a);
-  $('#follow')?.addEventListener('click', () => followDialog(a));
+  $('#report').onclick = () => { view.querySelector('details.more').open = false; reportDialog(a); };
+  $('#readMore')?.addEventListener('click', e => { const open = $('#about').classList.toggle('clamp') === false; e.target.textContent = open ? T.readLess : T.readMore; e.target.setAttribute('aria-expanded', open); });
+  document.addEventListener('click', e => { const m = view.querySelector('details.more'); if (m?.open && !m.contains(e.target)) m.open = false; });
+  $('#follow')?.addEventListener('click', () => { view.querySelector('details.more').open = false; followDialog(a); });
   view.querySelector('.shots')?.addEventListener('click', e => { const b = e.target.closest('.shot'); if (b) lightbox(a.shots, +b.dataset.i); });
   const drop = $('#drop');
   if (drop) {
@@ -275,9 +285,10 @@ function followDialog(a) {
 async function soon() {
   const list = await api('/api/upcoming');
   view.innerHTML = `<section class="intro"><h1>${T.soonTitle}</h1><p class="desc mt">${T.soonText}</p></section>
-    <div class="list">${list.map(u => `<div class="line"><div><b>${esc(u.name)}</b>${u.eta ? ` <span class="pill">${esc(u.eta)}</span>` : ''}<br><small>${esc(u.tagline || '')}</small></div>
-      <small class="muted" data-n="${u.id}">${T.votesN(u.votes)}</small><button class="btn ${u.mine ? 'primary' : 'ghost'} small" data-v="${u.id}" aria-pressed="${u.mine}">${u.mine ? T.interestedOn : T.interested}</button></div>`).join('') || `<p class="empty">${T.nothingSoon}</p>`}</div>`;
-  view.querySelector('.list').onclick = async e => {
+    <div class="soon-grid">${list.map(u => `<article class="soon-card"><div class="mono" aria-hidden="true"><span class="grad">${esc((u.name || '?').trim()[0].toUpperCase())}</span></div>
+      <div><h2>${esc(u.name)}</h2>${u.eta ? `<span class="pill">${esc(u.eta)}</span>` : ''}<p>${esc(u.tagline || '')}</p></div>
+      <footer><small class="muted" data-n="${u.id}">${T.votesN(u.votes)}</small><button class="btn ${u.mine ? 'primary' : 'ghost'} small" data-v="${u.id}" aria-pressed="${u.mine}">${u.mine ? T.interestedOn : T.interested}</button></footer></article>`).join('') || `<p class="empty">${T.nothingSoon}</p>`}</div>`;
+  view.querySelector('.soon-grid').onclick = async e => {
     const b = e.target.closest('[data-v]'); if (!b) return;
     try { const r = await api(`/api/upcoming/${b.dataset.v}/interest`, { method: 'POST' });
       b.className = `btn ${r.mine ? 'primary' : 'ghost'} small`; b.textContent = r.mine ? T.interestedOn : T.interested; b.setAttribute('aria-pressed', r.mine);
@@ -286,8 +297,8 @@ async function soon() {
 }
 async function devPage() {
   const [d, apps] = await Promise.all([api('/api/developer'), catalog || api('/api/apps')]);
-  view.innerHTML = `<section class="intro"><h1>${esc(d.name || 'RAZ')}</h1>${d.role ? `<p class="tag">${esc(d.role)}${d.location ? ' · ' + esc(d.location) : ''}</p>` : ''}
-    ${d.bio ? `<p class="desc mt">${esc(d.bio)}</p>` : ''}${d.links?.length ? `<p class="cta mt">${d.links.map(l => `<a class="btn ghost small" href="${esc(l.url)}" rel="noopener me" target="_blank">${esc(l.label)}</a>`).join('')}</p>` : ''}</section>
+  view.innerHTML = `<section class="intro dev-intro">${d.photo ? `<img class="dev-photo" src="/dev-photo?v=${esc(d.photo)}" alt="${esc(d.name || '')}">` : ''}<div><h1>${esc(d.name || 'RAZ')}</h1>${d.role ? `<p class="tag">${esc(d.role)}${d.location ? ' · ' + esc(d.location) : ''}</p>` : ''}
+    ${d.bio ? `<p class="desc mt">${esc(d.bio)}</p>` : ''}${d.links?.length ? `<p class="cta mt">${d.links.map(l => `<a class="btn ghost small" href="${esc(l.url)}" rel="noopener me" target="_blank">${esc(l.label)}</a>`).join('')}</p>` : ''}</div></section>
     <section class="cols"><div><h2>${T.devApps}</h2><div class="gallery tight">${apps.map(card).join('')}</div></div></section>`;
 }
 const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');

@@ -37,7 +37,7 @@ const MAX_APP = 300 * 1024 * 1024, MAX_VIDEO = 100 * 1024 * 1024, MAX_ICON = 102
 const MAX_FORM = CLOUD ? 4 * 1024 * 1024 : MAX_ICON + MAX_SHOTS * MAX_SHOT + 65536; // Vercel limite une requête à 4,5 Mo
 const SECURE_COOKIE = env.NODE_ENV === 'production' || CLOUD;
 const RESERVED = new Set(['api', 'app', 'admin', 'play', 'download', 'icon', 'shot', 'video', 'dev', 'bientot', 'transparence', 'hors-ligne', 'bundle',
-  'confirm', 'unsub', 'hooks', 'sitemap.xml', 'robots.txt', 'sw.js', 'fonts', 'feed']);
+  'confirm', 'unsub', 'dev-photo', 'hooks', 'sitemap.xml', 'robots.txt', 'sw.js', 'fonts', 'feed']);
 // Fichiers autorisés comme source externe : uniquement les releases GitHub (évite qu'on fasse appeler n'importe quelle adresse au serveur)
 const GH_ORIGIN = env.NODE_ENV === 'test' && env.TEST_RELEASE_ORIGIN || 'https://github.com'; // remplaçable uniquement pendant les tests
 const GH_RELEASE = new RegExp('^' + GH_ORIGIN.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&') + '\\/[\\w.-]+\\/[\\w.-]+\\/releases\\/download\\/[^?#]+$');
@@ -499,6 +499,10 @@ on('POST', '/api/upcoming/:id/interest', async (req, res, id) => {
 on('GET', '/api/developer', async (req, res) => json(res, 200, { ...JSON.parse(await setting('developer') || '{}'), keyFingerprint, ledgerHead: await q('SELECT seq, hash FROM ledger ORDER BY seq DESC LIMIT 1').get() || null }));
 on('GET', '/api/ledger', async (req, res) => json(res, 200, (await q('SELECT seq, t, event, data, prev, hash, sig FROM ledger ORDER BY seq DESC LIMIT 500').all()).map(l => ({ ...l, data: JSON.parse(l.data) }))));
 
+on('GET', '/dev-photo', async (req, res) => {
+  const d = JSON.parse(await setting('developer') || '{}'), ext = d.photo && path.extname(d.photo), buf = ext && await getBlob('dev/photo' + ext); if (!buf) return notFound(res);
+  sendBuf(res, buf, IMAGE_MIME[ext], { 'Cache-Control': 'public, max-age=86400' });
+});
 on('GET', '/icon/:id', async (req, res, id) => {
   const a = await getApp(id), buf = a?.icon && await getBlob('icons/' + a.icon); if (!buf) return notFound(res);
   sendBuf(res, buf, IMAGE_MIME[path.extname(a.icon)], { 'Cache-Control': 'public, max-age=86400', 'Cross-Origin-Resource-Policy': 'cross-origin' });
@@ -818,8 +822,18 @@ on('DELETE', '/api/admin/upcoming/:id', async (req, res, id) => { await q('DELET
 on('POST', '/api/admin/developer', async (req, res) => {
   const b = await readJson(req, 16384);
   const links = String(b.links || '').split('\n').map(l => l.split('|').map(x => x.trim())).filter(([l, u]) => l && /^https:\/\/[^\s"<>]+$/.test(u || '')).slice(0, 8).map(([l, u]) => ({ label: clean(l, 40), url: u }));
-  await setSetting('developer', JSON.stringify({ name: clean(b.name, 60), role: clean(b.role, 80), location: clean(b.location, 60), bio: clean(b.bio, 2000), links }));
+  const prev = JSON.parse(await setting('developer') || '{}');
+  await setSetting('developer', JSON.stringify({ photo: prev.photo, name: clean(b.name, 60), role: clean(b.role, 80), location: clean(b.location, 60), bio: clean(b.bio, 2000), links }));
   await audit(req, 'profil développeur modifié'); json(res, 200, { ok: true });
+});
+// Photo du profil développeur (page /dev) : stockée dans la base comme les icônes
+on('POST', '/api/admin/developer/photo', async (req, res) => {
+  const ctype = String(req.headers['content-type'] || ''); if (!ctype.startsWith('multipart/form-data')) return json(res, 400, { error: 'Formulaire invalide' });
+  const form = await new Response(await readBody(req, 3 * 1048576), { headers: { 'content-type': ctype } }).formData(), f = form.get('photo');
+  const d = JSON.parse(await setting('developer') || '{}');
+  if (!(f instanceof Blob) || !f.size) { await q('DELETE FROM blobs WHERE k LIKE ?').run('dev/photo%'); delete d.photo; }
+  else { const img = await checkImage(f, 2 * 1048576); await q('DELETE FROM blobs WHERE k LIKE ?').run('dev/photo%'); await putBlob('dev/photo' + img.ext, img.buf); d.photo = Date.now().toString(36) + img.ext; }
+  await setSetting('developer', JSON.stringify(d)); await audit(req, 'photo du profil modifiée'); json(res, 200, { photo: d.photo || null });
 });
 on('GET', '/api/admin/stats', async (req, res) => {
   const since = new Date(Date.now() - 29 * 864e5).toISOString().slice(0, 10);

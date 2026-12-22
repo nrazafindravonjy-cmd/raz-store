@@ -93,7 +93,12 @@ const PANES = {
       <label>Nom affiché<input name="name" maxlength="60" value="${esc(d.name || '')}"></label><div class="row"><label>Rôle<input name="role" maxlength="80" value="${esc(d.role || '')}"></label><label>Lieu<input name="location" maxlength="60" value="${esc(d.location || '')}"></label></div>
       <label>Présentation<textarea name="bio" rows="6" maxlength="2000">${esc(d.bio || '')}</textarea></label>
       <label>Liens (un par ligne : Nom | https://…)<textarea name="links" rows="4">${esc((d.links || []).map(l => l.label + ' | ' + l.url).join('\n'))}</textarea></label>
-      <p><button class="btn primary">Enregistrer</button></p></form>`;
+      <p><button class="btn primary">Enregistrer</button></p></form>
+      <form class="form mt" id="pf2"><h2>Photo</h2>${d.photo ? `<img class="dev-photo" src="/dev-photo?v=${esc(d.photo)}" alt="">` : '<p class="muted">Aucune photo.</p>'}
+      <label>Photo carrée (PNG, JPG ou WebP, 2 Mo max)<input type="file" name="photo" accept=".png,.jpg,.jpeg,.webp"></label>
+      <p><button class="btn primary">Mettre à jour la photo</button> ${d.photo ? '<button type="button" class="btn danger" id="noPhoto">Retirer</button>' : ''}</p></form>`;
+    $('#pf2').onsubmit = e => { e.preventDefault(); act(() => api('/api/admin/developer/photo', { method: 'POST', body: new FormData(e.target) }), 'Photo enregistrée'); };
+    $('#noPhoto')?.addEventListener('click', () => act(() => api('/api/admin/developer/photo', { method: 'POST', body: new FormData() }), 'Photo retirée'));
     $('#df').onsubmit = e => { e.preventDefault(); act(() => api('/api/admin/developer', { method: 'POST', json: Object.fromEntries(new FormData(e.target)) }), 'Profil enregistré'); };
   },
   async security(s) {

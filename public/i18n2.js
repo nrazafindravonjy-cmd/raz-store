@@ -57,3 +57,7 @@ Object.assign(I18N.mg, {
   offPick: 'Safidio ny fampiharana', offGo: 'Ampidino ny fonosana', offVerify: 'Hamarino rakitra voaray', offReady: 'Mandeha na tsy misy aterineto ity pejy ity : tehirizo.',
   offMatch: (n, v, p) => `Marina : ${n} ${v} (${p}), navoaka tao amin’ny RAZ Store.`, offNone: 'Tsy misy fampiharana mifanaraka amin’ity rakitra ity. Aza apetraka.',
 });
+// v7 : pages retravaillées
+Object.assign(I18N.fr, { secMore: n => `Voir les ${n} autres contrôles`, more: 'Plus', readMore: 'Lire la suite', readLess: 'Réduire', seeApp: 'Voir la fiche' });
+Object.assign(I18N.en, { secMore: n => `See ${n} more checks`, more: 'More', readMore: 'Read more', readLess: 'Show less', seeApp: 'View details' });
+Object.assign(I18N.mg, { secMore: n => `Hijery ireo fanaraha-maso ${n} hafa`, more: 'Hafa', readMore: 'Vakio ny tohiny', readLess: 'Afeno', seeApp: 'Hijery' });
