@@ -140,8 +140,8 @@ const PANES = {
       <div class="form"><h2>Sauvegarde</h2>
       <p class="muted">Copie automatique de la base chaque jour${s.externalBackup ? ', avec archive complète envoyée vers le stockage externe' : ' (stockage externe non configuré : voir BACKUP_S3_* dans le README)'}.
       Dernière sauvegarde : ${s.lastBackup ? fmtDate(s.lastBackup) : 'aucune pour l’instant'}.</p>
-      <p class="muted">${s.githubBackup ? `Sauvegarde chiffrée chaque semaine vers le dépôt privé <b>${esc(s.githubBackup.repo)}</b> (8 dernières gardées). Dernière : ${s.githubBackup.last ? fmtDate(s.githubBackup.last) : 'aucune pour l’instant'}.` : 'Sauvegarde GitHub non configurée : ajoutez BACKUP_GITHUB_REPO et BACKUP_GITHUB_TOKEN dans Vercel.'}</p>
-      <p><a class="btn ghost" href="/api/admin/backup" download>Télécharger une sauvegarde complète</a>${s.githubBackup ? ' <button class="btn ghost" id="ghB">Sauvegarder sur GitHub maintenant</button>' : ''}</p></div>
+      <p class="muted">Sauvegarde chiffrée chaque semaine vers le dépôt privé <b>${esc(s.githubBackup.repo || 'raz-store-backups')}</b> (8 dernières gardées). Dernière : ${s.githubBackup.last ? fmtDate(s.githubBackup.last) : 'aucune pour l’instant'}.</p>
+      <p><a class="btn ghost" href="/api/admin/backup" download>Télécharger une sauvegarde complète</a>${s.githubBackup.push ? ' <button class="btn ghost" id="ghB">Sauvegarder sur GitHub maintenant</button>' : ''}</p></div>
       <div class="form"><h2>Double authentification</h2>
       <p class="muted">${twofa ? 'Active : un code à 6 chiffres est demandé à chaque connexion.' : 'Inactive. Activez-la pour qu’un mot de passe volé ne suffise pas.'}</p>
       <div id="tf">${twofa ? `<label>Code actuel pour désactiver<input name="code" inputmode="numeric" maxlength="6"></label><p><button class="btn danger" id="off">Désactiver</button></p>`

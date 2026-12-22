@@ -372,18 +372,22 @@ async function maintenance() {
   if (!CLOUD && await setting('last_backup') !== today()) await dailyBackup().catch(e => { console.error('Sauvegarde :', e.message); alertAdmin('Échec de la sauvegarde : ' + e.message); });
 }
 // Sauvegarde hebdomadaire chiffrée vers un dépôt GitHub privé (AES-256-GCM, clé dérivée de STORE_SALT ; à relire avec scripts/decrypt-backup.js)
-async function githubBackup() {
+async function encryptedBackup() {
   const snap = await snapshotDb();
-  try {
-    const key = crypto.createHash('sha256').update('raz-backup:' + SALT).digest(), iv = crypto.randomBytes(12), c = crypto.createCipheriv('aes-256-gcm', key, iv);
-    const body = Buffer.concat([Buffer.from('RAZB1'), iv, c.update(zlib.gzipSync(fs.readFileSync(snap))), c.final(), c.getAuthTag()]);
+  try { const key = crypto.createHash('sha256').update('raz-backup:' + SALT).digest(), iv = crypto.randomBytes(12), c = crypto.createCipheriv('aes-256-gcm', key, iv);
+    return Buffer.concat([Buffer.from('RAZB1'), iv, c.update(zlib.gzipSync(fs.readFileSync(snap))), c.final(), c.getAuthTag()]); }
+  finally { fs.rmSync(snap, { force: true }); }
+}
+async function githubBackup() {
+  {
+    const body = await encryptedBackup();
     const gh = (p, o = {}) => fetch(`https://api.github.com/repos/${GH_BACKUP.repo}/contents/${p}`, { ...o, headers: { Authorization: 'Bearer ' + GH_BACKUP.token, Accept: 'application/vnd.github+json', 'User-Agent': 'raz-store', ...(o.body ? { 'Content-Type': 'application/json' } : {}) } });
     const name = `backups/store-${today()}.json.gz.enc`, put = await gh(name, { method: 'PUT', body: JSON.stringify({ message: 'Sauvegarde ' + today(), content: body.toString('base64') }) });
     if (!put.ok && put.status !== 422) throw new Error(`GitHub ${put.status} : ${(await put.text()).slice(0, 200)}`);
     const list = await gh('backups'); if (list.ok) for (const f of (await list.json()).filter(f => /^store-.*\.enc$/.test(f.name)).sort((a, b) => b.name.localeCompare(a.name)).slice(8))
       await gh(f.path, { method: 'DELETE', body: JSON.stringify({ message: 'Ancienne sauvegarde retirée', sha: f.sha }) });
     await setSetting('last_gh_backup', today());
-  } finally { fs.rmSync(snap, { force: true }); }
+  }
 }
 // Copie de la base en local (VACUUM INTO) ; en cloud, export JSON de toutes les tables
 async function snapshotDb() {
@@ -726,6 +730,12 @@ on('GET', '/feed/:id', async (req, res, id) => { // flux Atom des versions d'une
 ${vs.map(v => `<entry><title>${escHtml(a.name)} ${escHtml(v.version)} (${escHtml(v.platform)})</title><id>${o}/download/${v.id}</id><link href="${o}/app/${id}"/><updated>${v.published_at}</updated><content type="text">${escHtml(v.notes || '')}</content></entry>`).join('\n')}</feed>`);
 });
 // Tâches planifiées : appelées par Vercel Cron avec « Authorization: Bearer CRON_SECRET »
+on('GET', '/api/backup/pull', async (req, res) => {
+  const expected = `Bearer ${CRON_SECRET}`, got = String(req.headers.authorization || '');
+  if (!CRON_SECRET || got.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(got), Buffer.from(expected))) return json(res, 401, { error: 'Non autorisé' });
+  const body = await encryptedBackup(); await setSetting('last_gh_backup', today());
+  res.writeHead(200, { ...HEADERS, 'Content-Type': 'application/octet-stream', 'Content-Disposition': `attachment; filename="store-${today()}.json.gz.enc"`, 'Cache-Control': 'no-store' }); res.end(body);
+});
 on('GET', '/api/cron', async (req, res) => {
   const expected = `Bearer ${CRON_SECRET}`, got = String(req.headers.authorization || '');
   if (!CRON_SECRET || got.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(got), Buffer.from(expected))) return json(res, 401, { error: 'Non autorisé' });
@@ -998,7 +1008,7 @@ on('GET', '/api/admin/stats', async (req, res) => {
     subscribers: (await q('SELECT COUNT(*) n FROM subs WHERE confirmed=1').get()).n,
     pending: (await q("SELECT COUNT(*) n FROM reviews WHERE approved=0 AND comment<>''").get()).n, reports: (await q('SELECT COUNT(*) n FROM reports WHERE handled=0').get()).n,
     ideas: (await q("SELECT COUNT(*) n FROM ideas WHERE stage='pending'").get()).n,
-    lastBackup: await setting('last_backup') || null, githubBackup: GH_BACKUP ? { repo: GH_BACKUP.repo, last: await setting('last_gh_backup') || null } : null, externalBackup: !!S3, cloud: CLOUD,
+    lastBackup: await setting('last_backup') || null, githubBackup: { repo: GH_BACKUP?.repo || env.BACKUP_GITHUB_REPO || null, push: !!GH_BACKUP, last: await setting('last_gh_backup') || null }, externalBackup: !!S3, cloud: CLOUD,
     integrations: { virustotal: !!VT_KEY, email: !!(SMTP_URL && MAIL_FROM), telegram: !!TG, adminEmail: !!(SMTP_URL && ADMIN_EMAIL), github: !!GH_SECRET, s3: !!S3 },
     githubHook: GH_SECRET ? `${originOf(req)}/hooks/github` : null });
 });
