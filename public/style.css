@@ -457,3 +457,7 @@ footer .wrap{justify-content:center;text-align:center;flex-wrap:wrap}
 .hero>div h2,.hero>div p{margin-left:auto;margin-right:auto;text-align:center}
 .hero>div .btn{margin-top:14px}
 .thumbs[data-order] .thumb>img{cursor:grab;touch-action:none;user-select:none}.thumb.dragging{opacity:.55;transform:scale(1.04)}.thumb.dragging img{cursor:grabbing}
+/* Galeries défilantes : centrées quand elles tiennent, sinon calées à gauche (la 1re capture reste visible) */
+.shots,.strip,.gallery{justify-content:flex-start!important}
+.shots>:first-child,.strip>:first-child,.gallery>:first-child{margin-left:auto}
+.shots>:last-child,.strip>:last-child,.gallery>:last-child{margin-right:auto}
