@@ -261,9 +261,9 @@ async function edit(id) {
     <h2 class="mt">Versions</h2><div class="list">${a.versions.map(v => `<div class="line"><div><b>${esc(v.platform)} ${esc(v.version)}</b>
       ${[...a.builds, ...a.betaBuilds].some(b => b.id === v.id) ? '<span class="badge">en ligne</span>' : ''}${v.channel === 'beta' ? ' <span class="pill">bêta</span>' : ''}${v.scheduled ? ` <span class="pill">programmée ${new Date(v.scheduled).toLocaleString('fr-FR')}</span>` : ''}<br><small>${fmtDate(v.createdAt)} · ${fmtSize(v.size)} · ${SCAN[v.scan.status] || '—'}</small></div>
       <button class="btn ghost small" data-scan="${v.id}">Re-scanner</button><button class="btn danger small" data-dv="${v.id}">Retirer</button></div>`).join('') || '<p class="muted">Aucune version.</p>'}</div>
-    <h2 class="mt">Captures par langue</h2><p class="muted">Chaque visiteur voit les captures de sa langue ; s’il n’y en a pas, celles de « Toutes les langues », puis celles en français. La capture marquée ★ est celle affichée à l’accueil : clique sur l’étoile d’une autre pour la mettre en avant.</p>
+    <h2 class="mt">Captures par langue</h2><p class="muted">Chaque visiteur voit les captures de sa langue ; s’il n’y en a pas, celles de « Toutes les langues », puis celles en français. Glisse une capture pour changer l’ordre ; la première (★) est celle affichée à l’accueil. Tu peux aussi cliquer sur l’étoile d’une autre pour la mettre en avant.</p>
     <div class="shot-langs">${SHOT_LANGS.map(([l, n]) => { const list = a.shots.filter(s => (a.shotLangs?.[s] || '') === l);
-      return `<section class="shot-lang"><h3>${n} <small>${list.length}</small></h3><div class="thumbs">${list.map((s, k) => `<div class="thumb${k ? '' : ' cover'}"><img src="/shot/${s}" alt="">
+      return `<section class="shot-lang"><h3>${n} <small>${list.length}</small></h3><div class="thumbs" data-order>${list.map((s, k) => `<div class="thumb${k ? '' : ' cover'}" data-sid="${s}"><img src="/shot/${s}" alt="" draggable="false" title="Glisse pour changer l’ordre">
         <button class="star-btn" data-cv="${s}" title="${k ? 'Mettre en avant (accueil)' : 'Capture mise en avant'}" aria-label="Mettre en avant" aria-pressed="${!k}">★</button>
         <select data-mv="${s}" aria-label="Langue de la capture">${SHOT_LANGS.map(([x, m]) => `<option value="${x}" ${x === l ? 'selected' : ''}>${m}</option>`).join('')}</select>
         <button data-ds="${s}" aria-label="Supprimer">×</button></div>`).join('')}
@@ -274,6 +274,25 @@ async function edit(id) {
   $('#betaNew').onclick = () => confirm('L’ancien lien bêta ne marchera plus. Continuer ?') && api(`/api/admin/apps/${id}/beta-link`, { method: 'POST' }).then(() => edit(id));
   $('#delVid')?.addEventListener('click', () => api(`/api/admin/apps/${id}/video`, { method: 'DELETE' }).then(() => edit(id)));
   $('#delApp').onclick = () => confirm('Supprimer définitivement cette app, ses versions et ses avis ?') && act(() => api('/api/admin/apps/' + id, { method: 'DELETE' }), 'App supprimée');
+  // Glisser-déposer des captures (souris et doigt) dans une même langue
+  $('#pane').onpointerdown = e => {
+    const img = e.target.closest('.thumbs[data-order] .thumb[data-sid] > img'); if (!img) return;
+    const t = img.parentElement, box = t.parentElement; e.preventDefault();
+    const before = [...box.querySelectorAll('.thumb[data-sid]')].map(x => x.dataset.sid);
+    t.classList.add('dragging');
+    const move = ev => {
+      const over = document.elementFromPoint(ev.clientX, ev.clientY)?.closest('.thumb[data-sid]');
+      if (!over || over === t || over.parentElement !== box) return;
+      const r = over.getBoundingClientRect(); box.insertBefore(t, ev.clientX < r.left + r.width / 2 ? over : over.nextSibling);
+    };
+    const up = async () => {
+      removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); t.classList.remove('dragging');
+      const ids = [...box.querySelectorAll('.thumb[data-sid]')].map(x => x.dataset.sid);
+      if (ids.join() === before.join()) return;
+      try { await api(`/api/admin/apps/${id}/shots/order`, { method: 'POST', json: { ids } }); toast('Ordre enregistré'); edit(id); } catch (err) { toast(err.message); edit(id); }
+    };
+    addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', up);
+  };
   $('#pane').onchange = async e => {
     const { mv, up } = e.target.dataset;
     try {

@@ -965,6 +965,16 @@ on('POST', '/api/admin/versions/:vid/rescan', async (req, res, vid) => {
 });
 on('POST', '/api/admin/shots/:sid', async (req, res, sid) => { const { lang } = await readJson(req, 256);
   if (!isId(sid) || !(await q('UPDATE shots SET lang=? WHERE id=?').run(SHOT_LANG(lang), sid)).changes) return json(res, 404, { error: 'Capture introuvable' }); json(res, 200, { ok: true }); });
+// Nouvel ordre des captures d'une langue : leurs places dans la liste complète sont gardées, seul leur ordre change
+on('POST', '/api/admin/apps/:id/shots/order', async (req, res, id) => {
+  const { ids } = await readJson(req, 8192);
+  const all = (await q('SELECT id FROM shots WHERE app_id=? ORDER BY pos, rowid').all(id)).map(r => r.id);
+  if (!Array.isArray(ids) || !ids.length || ids.some(x => !all.includes(x)) || new Set(ids).size !== ids.length) return json(res, 400, { error: 'Ordre invalide' });
+  const set = new Set(ids); let k = 0;
+  const next = all.map(x => set.has(x) ? ids[k++] : x);
+  for (const [i, x] of next.entries()) await q('UPDATE shots SET pos=? WHERE id=?').run(i, x);
+  json(res, 200, { ok: true });
+});
 // Capture mise en avant (affichée à l'accueil) : elle passe en première position
 on('POST', '/api/admin/shots/:sid/cover', async (req, res, sid) => {
   const sh = isId(sid) && await q('SELECT app_id FROM shots WHERE id=?').get(sid); if (!sh) return json(res, 404, { error: 'Capture introuvable' });
