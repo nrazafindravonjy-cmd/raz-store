@@ -450,3 +450,4 @@ footer .wrap{justify-content:center;text-align:center;flex-wrap:wrap}
 .how li{flex-direction:column;align-items:center;text-align:center;gap:10px;padding:22px 18px}
 .how li small{display:block;margin-top:4px}
 @media (max-width:700px){.how{grid-template-columns:1fr}.how li{padding:16px}}
+.thumb .star-btn{left:6px;right:auto;opacity:.75}.thumb.cover .star-btn{background:#f5b301;color:#1d1d1f;opacity:1}.thumb.cover img{outline:3px solid #f5b301;outline-offset:2px}

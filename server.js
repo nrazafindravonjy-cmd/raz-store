@@ -965,6 +965,13 @@ on('POST', '/api/admin/versions/:vid/rescan', async (req, res, vid) => {
 });
 on('POST', '/api/admin/shots/:sid', async (req, res, sid) => { const { lang } = await readJson(req, 256);
   if (!isId(sid) || !(await q('UPDATE shots SET lang=? WHERE id=?').run(SHOT_LANG(lang), sid)).changes) return json(res, 404, { error: 'Capture introuvable' }); json(res, 200, { ok: true }); });
+// Capture mise en avant (affichée à l'accueil) : elle passe en première position
+on('POST', '/api/admin/shots/:sid/cover', async (req, res, sid) => {
+  const sh = isId(sid) && await q('SELECT app_id FROM shots WHERE id=?').get(sid); if (!sh) return json(res, 404, { error: 'Capture introuvable' });
+  const m = await q('SELECT MIN(pos) p FROM shots WHERE app_id=?').get(sh.app_id);
+  await q('UPDATE shots SET pos=? WHERE id=?').run((m?.p ?? 0) - 1, sid);
+  await q('UPDATE apps SET updated_at=updated_at WHERE id=?').run(sh.app_id); json(res, 200, { ok: true });
+});
 on('DELETE', '/api/admin/shots/:sid', async (req, res, sid) => {
   const s = isId(sid) && await q('SELECT file FROM shots WHERE id=?').get(sid); if (!s) return json(res, 404, { error: 'Capture introuvable' });
   await q('DELETE FROM blobs WHERE k=?').run('shots/' + s.file); await q('DELETE FROM shots WHERE id=?').run(sid); json(res, 200, { ok: true });
