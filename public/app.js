@@ -96,22 +96,6 @@ function md(text) {
   }
   return out + (list ? '</ul>' : '');
 }
-// Couleur d'accent tirée de l'icône, assombrie jusqu'à un contraste lisible avec le blanc (≥ 4,5:1)
-function accentFrom(img) {
-  try {
-    const c = document.createElement('canvas'); c.width = c.height = 24; const x = c.getContext('2d'); x.drawImage(img, 0, 0, 24, 24);
-    const d = x.getImageData(0, 0, 24, 24).data; let best = null, score = 0;
-    for (let i = 0; i < d.length; i += 4) {
-      const [r, g, b, a] = [d[i], d[i + 1], d[i + 2], d[i + 3]], mx = Math.max(r, g, b), mn = Math.min(r, g, b), s = mx ? (mx - mn) / mx : 0;
-      if (a > 200 && s * mx > score) { score = s * mx; best = [r, g, b]; }
-    }
-    if (!best || score < 60) return null;
-    const lum = ([r, g, b]) => { const f = v => (v /= 255) <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; return .2126 * f(r) + .7152 * f(g) + .0722 * f(b); };
-    while (1.05 / (lum(best) + .05) < 4.5) best = best.map(v => v * .9);
-    return `rgb(${best.map(Math.round).join(',')})`;
-  } catch { return null; }
-}
-
 async function detail(id) {
   let a;
   view.innerHTML = `<a class="back" href="/">${T.back}</a><section class="head sk"><div class="icon"></div><div><i></i><i></i></div></section>`;
@@ -172,9 +156,6 @@ async function detail(id) {
     </section>
     ${best && best.scan.status !== 'flagged' ? `<div class="sticky">${dlButton(best, a.id)}</div>` : ''}`;
 
-  // Accent de la page tiré de l'icône
-  const img = view.querySelector('.head .icon img');
-  if (img) { const apply = () => { const c = accentFrom(img); if (c) { view.style.setProperty('--accent', c); view.style.setProperty('--accent-h', c); } }; img.complete ? apply() : img.addEventListener('load', apply); }
   // Bouton de téléchargement collant sur mobile, quand le vrai bouton sort de l'écran
   const sticky = view.querySelector('.sticky');
   if (sticky) new IntersectionObserver(([e]) => sticky.classList.toggle('on', !e.isIntersecting && innerWidth < 820)).observe($('#cta'));
