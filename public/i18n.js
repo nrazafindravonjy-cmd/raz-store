@@ -109,9 +109,11 @@ const I18N = {
     reportTitle: 'Hitatitra olana', reasons: { malware: 'Rindrambaiko manimba na fihetsika mampiahiahy', bug: 'Bug na tsy mandeha', content: 'Votoaty tsy mety', other: 'Hafa' },
     reportMsg: 'Antsipiriany (tsy voatery)', send: 'Alefaso', cancel: 'Aoka ihany', reportThanks: 'Misaotra, lasa ny tatitra', install: 'Apetraho ny fivarotana' },
 };
-const LANG = (() => { const url = new URLSearchParams(location.search).get('lang'); if (I18N[url]) { localStorage.setItem('lang', url); return url; }
-  const saved = localStorage.getItem('lang'); if (I18N[saved]) return saved;
-  const nav = (navigator.languages || [navigator.language]).map(l => l.slice(0, 2)).find(l => I18N[l]); return nav || 'fr'; })();
+// Langues proposées : le malgache est désactivé pour l'instant (ses textes restent ici ; l'ajouter à cette liste le réactive)
+const ON_LANGS = ['fr', 'en'], langOk = l => ON_LANGS.includes(l);
+const LANG = (() => { const url = new URLSearchParams(location.search).get('lang'); if (langOk(url)) { localStorage.setItem('lang', url); return url; }
+  const saved = localStorage.getItem('lang'); if (langOk(saved)) return saved;
+  const nav = (navigator.languages || [navigator.language]).map(l => l.slice(0, 2)).find(langOk); return nav || 'fr'; })();
 const T = I18N[LANG];
 document.documentElement.lang = LANG;
 

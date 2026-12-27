@@ -112,7 +112,8 @@ const PANES = {
       <label>Nom affiché<input name="name" maxlength="60" value="${esc(d.name || '')}"></label><div class="row"><label>Rôle<input name="role" maxlength="80" value="${esc(d.role || '')}"></label><label>Lieu<input name="location" maxlength="60" value="${esc(d.location || '')}"></label></div>
       <label>Présentation<textarea name="bio" rows="6" maxlength="2000">${esc(d.bio || '')}</textarea></label>
       <input type="hidden" name="i18n" value="1"><details class="tr" open><summary>Traductions (le texte ci-dessus sert de repli)</summary>
-      ${[['fr', 'Français'], ['en', 'Anglais'], ['mg', 'Malgache']].map(([l, n]) => `<div class="row"><label>Rôle · ${n}<input name="role_${l}" maxlength="80" value="${esc(d.i18n?.[l]?.role || '')}"></label></div>
+      <input type="hidden" name="role_mg" value="${esc(d.i18n?.mg?.role || '')}"><input type="hidden" name="bio_mg" value="${esc(d.i18n?.mg?.bio || '')}">
+      ${[['fr', 'Français'], ['en', 'Anglais']].map(([l, n]) => `<div class="row"><label>Rôle · ${n}<input name="role_${l}" maxlength="80" value="${esc(d.i18n?.[l]?.role || '')}"></label></div>
         <label>Présentation · ${n}<textarea name="bio_${l}" rows="4" maxlength="2000">${esc(d.i18n?.[l]?.bio || '')}</textarea></label>`).join('')}</details>
       <label>Liens (un par ligne : Nom | https://…)<textarea name="links" rows="4">${esc((d.links || []).map(l => l.label + ' | ' + l.url).join('\n'))}</textarea></label>
       <p><button class="btn primary">Enregistrer</button></p></form>
@@ -160,7 +161,7 @@ const PANES = {
   },
 };
 
-const SHOT_LANGS = [['', 'Toutes les langues'], ['fr', 'Français'], ['en', 'Anglais'], ['mg', 'Malgache']];
+const SHOT_LANGS = [['', 'Toutes les langues'], ['fr', 'Français'], ['en', 'Anglais']];
 const FIELDS = cur => `
   <label>Nom<input name="name" maxlength="50" required value="${esc(cur?.name || '')}"></label>
   <label>Phrase d'accroche<input name="tagline" maxlength="90" placeholder="Ce que fait l'app, en une ligne" value="${esc(cur?.tagline || '')}"></label>
@@ -168,7 +169,8 @@ const FIELDS = cur => `
   <label>Description<textarea name="description" rows="6" maxlength="4000">${esc(cur?.description || '')}</textarea></label>
   <input type="hidden" name="i18n" value="1">
   <details class="tr"${cur?.i18n && Object.keys(cur.i18n).length ? ' open' : ''}><summary>Traductions (anglais, malgache)</summary>
-  ${[['en', 'Anglais'], ['mg', 'Malgache']].map(([l, n]) => `<label>Accroche · ${n}<input name="tagline_${l}" maxlength="90" value="${esc(cur?.i18n?.[l]?.tagline || '')}"></label>
+  <input type="hidden" name="tagline_mg" value="${esc(cur?.i18n?.mg?.tagline || '')}"><input type="hidden" name="description_mg" value="${esc(cur?.i18n?.mg?.description || '')}">
+  ${[['en', 'Anglais']].map(([l, n]) => `<label>Accroche · ${n}<input name="tagline_${l}" maxlength="90" value="${esc(cur?.i18n?.[l]?.tagline || '')}"></label>
     <label>Description · ${n}<textarea name="description_${l}" rows="5" maxlength="4000">${esc(cur?.i18n?.[l]?.description || '')}</textarea></label>`).join('')}
   <p class="muted">Laissez vide pour afficher le texte français.</p></details>
   <div class="row"><label>Lien court (store/<b>nom</b>)<input name="slug" maxlength="30" pattern="[a-z0-9-]*" placeholder="meteo" value="${esc(cur?.slug || '')}"></label>
@@ -178,7 +180,7 @@ const FIELDS = cur => `
   ${CLOUD ? `<label>Vidéo de démonstration (lien .mp4/.webm d’une release GitHub)<input name="videoUrl" type="url" maxlength="500" placeholder="https://github.com/moi/app/releases/download/v1/demo.mp4"></label>` : `<label>Vidéo de démonstration (MP4 ou WebM, 100 Mo max)<input type="file" name="video" accept=".mp4,.webm"></label>`}
   <div class="row"><label>Icône (carrée, 1 Mo max)<input type="file" name="icon" accept=".png,.jpg,.jpeg,.webp"></label>
     <label>Captures d'écran (3 Mo chacune)<input type="file" name="shots" multiple accept=".png,.jpg,.jpeg,.webp"></label></div>
-  <label>Langue de ces captures<select name="shotsLang"><option value="">Toutes les langues</option><option value="fr">Français</option><option value="en">Anglais</option><option value="mg">Malgache</option></select></label>
+  <label>Langue de ces captures<select name="shotsLang"><option value="">Toutes les langues</option><option value="fr">Français</option><option value="en">Anglais</option></select></label>
   <h2 class="mt">${cur ? 'Nouvelle version (facultatif)' : 'Fichier'}</h2>
   ${CLOUD ? `<label>Lien du fichier dans une release GitHub (dépôt public) <small>(un APK pré-remplit le formulaire)</small><input name="sourceUrl" type="url" maxlength="500" placeholder="https://github.com/moi/app/releases/download/v1.0.0/app.apk" ${cur ? '' : 'required'}></label><p><button type="button" class="btn ghost" id="inspect">Analyser</button></p>` : `<label>Fichier .apk .exe .msi .dmg .pkg .deb .appimage .zip <small>(un APK pré-remplit le formulaire)</small><input type="file" name="file" accept=".apk,.aab,.exe,.msi,.dmg,.pkg,.deb,.appimage,.zip" ${cur ? '' : 'required'}></label>`}
   <label class="inline"><input type="checkbox" name="webapp" value="1" ${cur?.builds?.some(b => b.platform === 'Web') ? 'checked' : ''}> C'est une app web (zip contenant un index.html)</label>
@@ -186,7 +188,7 @@ const FIELDS = cur => `
     <label>Canal<select name="channel"><option value="stable">Stable (public)</option><option value="beta">Bêta (lien secret)</option></select></label></div>
   <label>Publier plus tard (facultatif)<input type="datetime-local" name="publishAt"></label>
   <label>Quoi de neuf <small>(**gras**, \`code\`, listes avec « - », liens https)</small><textarea name="notes" rows="4" maxlength="4000" placeholder="- Corrections&#10;- Nouveautés"></textarea></label>
-  <details class="tr"><summary>Quoi de neuf · traductions</summary><label>Anglais<textarea name="notes_en" rows="3" maxlength="4000"></textarea></label><label>Malgache<textarea name="notes_mg" rows="3" maxlength="4000"></textarea></label></details>
+  <details class="tr"><summary>Quoi de neuf · traductions</summary><label>Anglais<textarea name="notes_en" rows="3" maxlength="4000"></textarea></label></details>
   <input type="hidden" name="iconData">`;
 
 function form(cur) {

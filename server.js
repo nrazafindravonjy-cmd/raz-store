@@ -34,7 +34,7 @@ const TG = env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID ? { token: env.TELEGRA
 const GH_BACKUP = /^[\w.-]+\/[\w.-]+$/.test(env.BACKUP_GITHUB_REPO || '') && env.BACKUP_GITHUB_TOKEN ? { repo: env.BACKUP_GITHUB_REPO, token: env.BACKUP_GITHUB_TOKEN } : null;
 const GH_SECRET = env.GITHUB_WEBHOOK_SECRET || '', GH_TOKEN = env.GITHUB_TOKEN || '';
 const CRON_SECRET = env.CRON_SECRET || '';
-const MAX_APP = 300 * 1024 * 1024, SHOT_LANG = v => LANGS.includes(v) ? v : null, MAX_VIDEO = 100 * 1024 * 1024, MAX_ICON = 1024 * 1024, MAX_SHOT = 3 * 1024 * 1024, MAX_SHOTS = 24;
+const MAX_APP = 300 * 1024 * 1024, SHOT_LANG = v => ALL_LANGS.includes(v) ? v : null, MAX_VIDEO = 100 * 1024 * 1024, MAX_ICON = 1024 * 1024, MAX_SHOT = 3 * 1024 * 1024, MAX_SHOTS = 24;
 const MAX_FORM = CLOUD ? 4 * 1024 * 1024 : MAX_ICON + MAX_SHOTS * MAX_SHOT + 65536; // Vercel limite une requête à 4,5 Mo
 const SECURE_COOKIE = env.NODE_ENV === 'production' || CLOUD;
 const RESERVED = new Set(['api', 'app', 'admin', 'play', 'download', 'icon', 'shot', 'video', 'dev', 'bientot', 'transparence', 'hors-ligne', 'bundle',
@@ -263,9 +263,10 @@ const pubVersion = v => ({ id: v.id, version: v.version, platform: v.platform, c
   createdAt: v.published_at || v.created_at, scheduled: !isLive(v) ? v.published_at : undefined });
 const ratingOf = id => q('SELECT ROUND(AVG(stars),1) avg, COUNT(*) n FROM reviews WHERE app_id=?').get(id);
 // Traductions du contenu : { en: { tagline, description }, mg: {…}, fr: {…} } ; le texte de base sert de repli
-const LANGS = ['fr', 'en', 'mg'];
+// Langues proposées aux visiteurs ; ALL_LANGS garde aussi le malgache (désactivé) pour ne pas perdre ses textes enregistrés
+const LANGS = ['fr', 'en'], ALL_LANGS = ['fr', 'en', 'mg'];
 const i18nOf = (raw, full) => { const o = JSON.parse(raw || '{}'); if (!full) for (const l in o) delete o[l].description; return o; };
-const readI18n = (get, keys, max) => Object.fromEntries(LANGS.map(l => [l, Object.fromEntries(keys.map(k => [k, clean(get(k + '_' + l), max[k])]).filter(([, v]) => v))]).filter(([, v]) => Object.keys(v).length));
+const readI18n = (get, keys, max) => Object.fromEntries(ALL_LANGS.map(l => [l, Object.fromEntries(keys.map(k => [k, clean(get(k + '_' + l), max[k])]).filter(([, v]) => v))]).filter(([, v]) => Object.keys(v).length));
 async function pubApp(a, { full = false, beta = false, admin = false } = {}) {
   const [r, vs, shots] = await Promise.all([ratingOf(a.id), versionsOf(a.id, { beta, admin }), q('SELECT id, lang FROM shots WHERE app_id=? ORDER BY pos').all(a.id)]);
   const versions = vs.map(pubVersion);
