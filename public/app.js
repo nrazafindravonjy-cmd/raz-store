@@ -72,9 +72,10 @@ function scanLine(s = {}) {
   if (s.status === 'flagged') return [WARN, T.scanFlag, T.scanFlagD(s.malicious, s.suspicious)];
   if (s.status === 'minor') return [CHECK, T.scanMinor, T.scanMinorD(s.malicious, s.total)];
   if (s.status === 'pending') return [WAIT, T.scanPend, T.scanPendD];
+  if (s.status === 'external') return [WAIT, T.scanExt, T.scanExtD];
   return [WAIT, T.scanNone, T.scanNoneD];
 }
-const linkFor = (b, appId) => b.platform === 'Web' ? `href="/play/${appId}/" target="_blank" rel="noopener"` : `href="/download/${b.id}" download`;
+const linkFor = (b, appId) => b.href ? `href="${esc(b.href)}" target="_blank" rel="noopener"` : b.platform === 'Web' ? `href="/play/${appId}/" target="_blank" rel="noopener"` : `href="/download/${b.id}" download`;
 const dlButton = (b, appId, cls = '') => b.scan.status === 'flagged' ? `<span class="blocked">${T.blocked}</span>`
   : `<a class="btn primary ${cls}" ${linkFor(b, appId)}>${b.platform === 'Web' ? T.openWeb
     : (b.platform === 'Autre' ? T.download : T.downloadFor(esc(b.platform)))}</a>`;

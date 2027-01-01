@@ -165,6 +165,7 @@ const SHOT_LANGS = [['', 'Toutes les langues'], ['fr', 'Français'], ['en', 'Ang
 const FIELDS = cur => `
   <label>Nom<input name="name" maxlength="50" required value="${esc(cur?.name || '')}"></label>
   <label>Phrase d'accroche<input name="tagline" maxlength="90" placeholder="Ce que fait l'app, en une ligne" value="${esc(cur?.tagline || '')}"></label>
+  <label>Lien de l’app web <small>(si elle est déjà en ligne ailleurs : le bouton « Ouvrir » y mènera ; aucun fichier n’est alors nécessaire)</small><input name="webUrl" type="url" maxlength="500" placeholder="https://monapp.vercel.app" value="${esc(cur?.webUrl || '')}"><input type="hidden" name="webUrlSet" value="1"></label>
   <label>Catégorie<input name="category" maxlength="30" placeholder="Outil, Jeu, Finance…" value="${esc(cur?.category || '')}"></label>
   <label>Description<textarea name="description" rows="6" maxlength="4000">${esc(cur?.description || '')}</textarea></label>
   <input type="hidden" name="i18n" value="1">

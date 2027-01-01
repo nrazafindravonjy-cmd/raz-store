@@ -108,7 +108,7 @@ const init = () => ready ||= (async () => {
     ['apps', 'beta_token', 'TEXT'], ['apps', 'video', 'TEXT'], ['versions', 'channel', "TEXT DEFAULT 'stable'"], ['versions', 'published_at', 'TEXT'],
     ['versions', 'notified', 'INTEGER DEFAULT 0'], ['versions', 'url', 'TEXT'], ['reviews', 'reply', 'TEXT'], ['reviews', 'reply_at', 'TEXT'], ['apps', 'i18n', 'TEXT'], ['shots', 'lang', 'TEXT'], ['versions', 'notes_i18n', 'TEXT']]) await add(t, c, d);
   await db.exec(SCHEMA);
-  for (const [t, c] of [['apps', 'i18n'], ['shots', 'lang'], ['versions', 'notes_i18n']]) await add(t, c, 'TEXT');
+  for (const [t, c] of [['apps', 'i18n'], ['shots', 'lang'], ['versions', 'notes_i18n'], ['apps', 'web_url']]) await add(t, c, 'TEXT');
   await db.exec('UPDATE versions SET published_at=created_at WHERE published_at IS NULL; UPDATE versions SET notified=1 WHERE notified IS NULL');
   // Anciennes images (v4 et avant) : copiées du disque vers la base
   if (!CLOUD) for (const [dir, rows] of [['icons', await db.all('SELECT icon f FROM apps WHERE icon IS NOT NULL')], ['shots', await db.all('SELECT file f FROM shots')]])
@@ -237,15 +237,7 @@ async function scan(sha256, file) {
       real: real.length, engines: hits.map(([k, x]) => k + (x.result ? ' (' + x.result + ')' : '') + (realHit(k, x.result) ? '' : ' [ignoré]')).slice(0, 10) };
   } catch { return { status: 'error' }; }
 }
-// Seules comptent les détections de vrais virus par des antivirus reconnus (les mieux notés par AV-TEST et AV-Comparatives) ;
-// les autres moteurs et les étiquettes « programme indésirable » (PUP, adware, riskware…) sont affichés mais ne bloquent jamais.
-const TRUSTED_AV = new Set(['Kaspersky', 'BitDefender', 'BitDefenderFalx', 'ESET-NOD32', 'Avast', 'Avast-Mobile', 'AVG', 'Microsoft', 'Sophos', 'Symantec',
-  'Symantec Mobile Insight', 'TrendMicro', 'TrendMicro-HouseCall', 'McAfee', 'McAfeeD', 'Trellix (ENS)', 'F-Secure', 'GData', 'Avira', 'Fortinet', 'DrWeb', 'Malwarebytes', 'Google']);
-const NOT_VIRUS = /\b(pup|pua|adware|riskware|not-a-virus|unwanted|potentially|hacktool|tool|grayware|greyware|optional|monitor|spr)\b|^(pup|pua|riskware|adware)[\/.:]/i;
-const realHit = (engine, label = '') => TRUSTED_AV.has(engine) && !NOT_VIRUS.test(label);
-// Blocage dès que 2 antivirus reconnus y voient un vrai virus ; une seule détection reconnue, ou seulement des alertes ignorées : affichée sans bloquer
-const BLOCK_AT = Math.max(1, Number(env.VT_BLOCK_AT) || 2);
-const scanStatus = (real, any = real) => real >= BLOCK_AT ? 'flagged' : any > 0 ? 'minor' : 'clean';
+const { realHit, scanStatus } = require('./lib/scan-rules');
 // Version hébergée sur GitHub : si VirusTotal ne connaît pas le fichier, on le télécharge pour le lui envoyer
 async function scanVersion(v, upload = true) {
   if (!v.url) return scan(v.sha256, versionFile(v));
@@ -294,7 +286,8 @@ async function pubApp(a, { full = false, beta = false, admin = false } = {}) {
   const builds = latestBuilds(versions.filter(v => !v.scheduled)).sort((x, y) => (x.channel === 'beta') - (y.channel === 'beta'));
   const out = { id: a.id, name: a.name, slug: a.slug, tagline: a.tagline, category: a.category, hasIcon: !!a.icon, hasVideo: !!a.video,
     featured: !!a.featured, draft: !!a.draft, downloads: a.downloads, rating: r.avg, votes: r.n, createdAt: a.created_at, updatedAt: a.updated_at,
-    builds: builds.filter(b => b.channel !== 'beta'), betaBuilds: beta || admin ? builds.filter(b => b.channel === 'beta') : [], shots: shots.map(s => s.id), shotLangs: Object.fromEntries(shots.filter(s => s.lang).map(s => [s.id, s.lang])), i18n: i18nOf(a.i18n, full) };
+    // App web hébergée ailleurs : un bouton « Ouvrir » vers son adresse, en plus des éventuels fichiers
+    builds: [...(a.web_url ? [{ id: 'web-' + a.id, platform: 'Web', href: a.web_url, channel: 'stable', scan: { status: 'external' } }] : []), ...builds.filter(b => b.channel !== 'beta' && !(a.web_url && b.platform === 'Web'))], webUrl: a.web_url || null, betaBuilds: beta || admin ? builds.filter(b => b.channel === 'beta') : [], shots: shots.map(s => s.id), shotLangs: Object.fromEntries(shots.filter(s => s.lang).map(s => [s.id, s.lang])), i18n: i18nOf(a.i18n, full) };
   if (full) Object.assign(out, { description: a.description, versions });
   if (admin) Object.assign(out, { betaToken: a.beta_token, githubRepo: a.github_repo });
   return out;
@@ -894,7 +887,9 @@ on('POST', '/api/admin/apps', async (req, res) => {
   const existing = f('id') ? await getApp(String(f('id'))) : null;
   if (f('id') && !existing) return json(res, 404, { error: 'App introuvable' });
   const token = String(f('upload') || ''), source = clean(f('sourceUrl'), 500);
-  if (!existing && !token && !source) return json(res, 400, { error: 'Ajoutez le fichier de l’app' });
+  const webUrl = clean(f('webUrl'), 500);
+  if (webUrl && !/^https:\/\/[^\s/]+\.[^\s]+$/i.test(webUrl)) return json(res, 400, { error: 'Lien de l’app web : adresse complète en https://' });
+  if (!existing && !token && !source && !webUrl) return json(res, 400, { error: 'Ajoutez le fichier de l’app ou le lien de l’app web' });
   const name = clean(f('name'), 50) || existing?.name;
   if (!name) return json(res, 400, { error: 'Donnez un nom à l’app' });
   const slug = clean(f('slug'), 30).toLowerCase() || null;
@@ -934,6 +929,7 @@ on('POST', '/api/admin/apps', async (req, res) => {
   else await q('INSERT INTO apps(id,name,tagline,description,category,slug,github_repo,draft,featured,beta_token,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
     .run(id, ...fields, crypto.randomBytes(12).toString('base64url'), stamp, stamp);
   if (tr !== undefined) await q('UPDATE apps SET i18n=? WHERE id=?').run(tr, id);
+  if (f('webUrlSet') === '1') await q('UPDATE apps SET web_url=? WHERE id=?').run(webUrl || null, id);
   if (!existing) await q("INSERT OR IGNORE INTO reviews(app_id,voter,stars,comment,approved,created_at) VALUES(?,'owner',5,'',1,?)").run(id, stamp); // ma note de départ
   if (iconImg) {
     if (existing?.icon) await q('DELETE FROM blobs WHERE k=?').run('icons/' + existing.icon);
