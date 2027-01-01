@@ -18,8 +18,21 @@ const bestBuild = builds => builds.find(b => b.platform === myPlatform) || build
 function toast(msg) { const t = document.createElement('div'); t.className = 'toast'; t.setAttribute('role', 'status'); t.textContent = msg; document.body.append(t); setTimeout(() => t.remove(), 2800); }
 // Données déjà intégrées à la page par le serveur : servies sans requête, une seule fois
 const BOOT = (() => { try { return JSON.parse(document.getElementById('boot')?.textContent || '{}'); } catch { return {}; } })();
+// Données publiques gardées en mémoire pendant la visite : une page déjà vue (ou survolée) s'affiche sans attendre le réseau,
+// puis se met à jour en arrière-plan si la copie a plus de 30 s.
+const MEMO = new Map(), MEMO_OK = /^\/api\/(apps(\/[a-f0-9]{12}\?pub=1)?|developer|config|ledger)$/;
+const memoGet = url => { const p = fetch(url, { credentials: 'same-origin' }).then(async r => { if (!r.ok) throw 0; return r.json(); });
+  MEMO.set(url, { t: Date.now(), p }); p.catch(() => MEMO.delete(url)); return p; };
+function prefetch(url) { if (MEMO_OK.test(url) && !MEMO.has(url)) memoGet(url).catch(() => {}); }
 async function api(url, opts = {}) {
-  if (!opts.method && BOOT[url]) { const d = BOOT[url]; delete BOOT[url]; return typeof LANG === 'undefined' || /^\/api\/admin/.test(url) ? d : localize(d); }
+  const out = d => typeof LANG === 'undefined' || /^\/api\/admin/.test(url) ? d : localize(structuredClone(d));
+  if (!opts.method && BOOT[url]) { const d = BOOT[url]; delete BOOT[url]; MEMO.set(url, { t: Date.now(), p: Promise.resolve(d) }); return out(d); }
+  if (!opts.method && MEMO_OK.test(url)) {
+    const m = MEMO.get(url);
+    if (m) { if (Date.now() - m.t > 30e3) memoGet(url).catch(() => {}); try { return out(await m.p); } catch {} }
+    try { return out(await memoGet(url)); } catch {} // en cas d'échec : requête normale ci-dessous, avec son message d'erreur
+  }
+  if (opts.method) MEMO.clear(); // une action (avis, vote…) peut changer les données : on repart du réseau
   if (opts.json) { opts.body = JSON.stringify(opts.json); opts.headers = { 'Content-Type': 'application/json' }; delete opts.json; }
   const r = await fetch(url, { credentials: 'same-origin', ...opts });
   const data = await r.json().catch(() => ({}));

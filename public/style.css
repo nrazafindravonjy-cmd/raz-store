@@ -464,7 +464,7 @@ footer .wrap{justify-content:center;text-align:center;flex-wrap:wrap}
 
 /* Accent unique : gris métallique, comme le titre et les jetons (plus de bleu ni de couleur tirée des icônes) */
 :root{--accent:#4a4d52;--accent-h:#2f3236;--ok:#4a4d52;--metal:linear-gradient(115deg,#2f3236 0%,#6b6e74 30%,#9a9da2 50%,#5c5f65 70%,#3a3d41 100%);--metal-ink:#fff}
-@media (prefers-color-scheme:dark){:root{--accent:#c9cbce;--accent-h:#e6e7e9;--ok:#c9cbce;--metal:linear-gradient(115deg,#9a9da2 0%,#e6e7e9 30%,#f4f5f6 50%,#bfc2c6 70%,#8a8d92 100%);--metal-ink:#1d1d1f}}
+@media (prefers-color-scheme:dark){:root{--accent:#c9cbce;--accent-h:#e6e7e9;--ok:#8a8d92;--metal:linear-gradient(115deg,#9a9da2 0%,#e6e7e9 30%,#f4f5f6 50%,#bfc2c6 70%,#8a8d92 100%);--metal-ink:#1d1d1f}}
 .btn.primary{background:var(--metal);background-size:200% 100%;background-position:0 0;color:var(--metal-ink);box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 2px 8px rgba(0,0,0,.18);transition:background-position .5s,transform .15s}
 .btn.primary:hover{background:var(--metal);background-size:200% 100%;background-position:100% 0}
 .guide li::before{background:var(--metal);color:var(--metal-ink)}
