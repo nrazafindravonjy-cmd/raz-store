@@ -70,6 +70,7 @@ async function home() {
 function scanLine(s = {}) {
   if (s.status === 'clean') return [CHECK, T.scanClean, T.scanCleanD(s.total)];
   if (s.status === 'flagged') return [WARN, T.scanFlag, T.scanFlagD(s.malicious, s.suspicious)];
+  if (s.status === 'minor') return [CHECK, T.scanMinor, T.scanMinorD(s.malicious, s.total)];
   if (s.status === 'pending') return [WAIT, T.scanPend, T.scanPendD];
   return [WAIT, T.scanNone, T.scanNoneD];
 }

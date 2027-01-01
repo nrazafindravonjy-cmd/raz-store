@@ -255,7 +255,7 @@ function upload(file, bar, kind) {
 
 async function edit(id) {
   const a = await api('/api/admin/apps/' + id);
-  const SCAN = { clean: 'sain', flagged: 'MENACE', pending: 'analyse en cours', unconfigured: 'antivirus non configuré', error: 'erreur d’analyse' };
+  const SCAN = { clean: 'sain', minor: 'alerte isolée (non bloquée)', flagged: 'MENACE', pending: 'analyse en cours', unconfigured: 'antivirus non configuré', error: 'erreur d’analyse' };
   $('#pane').innerHTML = `<p><button class="btn ghost small" id="backL">← Toutes les apps</button></p>
     <div class="adm-head"><h1>${esc(a.name)}</h1><span class="cta"><a class="btn ghost" href="/app/${a.id}">${a.draft ? 'Aperçu' : 'Voir'}</a><button class="btn danger" id="delApp">Supprimer l'app</button></span></div>
     <p class="muted">Lien bêta secret : <span class="mono" id="betaL">${location.origin}/app/${a.id}?beta=${esc(a.betaToken || '')}</span> <button class="btn ghost small" id="betaNew">Renouveler</button>

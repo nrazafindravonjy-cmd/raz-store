@@ -123,6 +123,11 @@ const init = () => ready ||= (async () => {
   }
   // Traductions fournies dans seed/i18n.json : appliquées une fois, seulement là où il n'y en a pas encore
   const i18nFile = path.join(__dirname, 'seed', 'i18n.json');
+  // Versions bloquées avec l'ancienne règle (dès 1 alerte) : reclassées selon le seuil actuel
+  for (const v of await q("SELECT id, scan_detail FROM versions WHERE scan_status='flagged'").all()) {
+    const d = JSON.parse(v.scan_detail || '{}'), st = scanStatus(d.malicious || 0);
+    if (st !== 'flagged') await q('UPDATE versions SET scan_status=?, scan_detail=? WHERE id=?').run(st, JSON.stringify({ ...d, status: st }), v.id);
+  }
   if (fs.existsSync(i18nFile) && !await setting('seed_i18n_1')) {
     const seed = JSON.parse(fs.readFileSync(i18nFile, 'utf8'));
     for (const [id, tr] of Object.entries(seed.apps || {})) await db.run("UPDATE apps SET i18n=? WHERE id=? AND (i18n IS NULL OR i18n='' OR i18n='{}')", JSON.stringify(tr), id);
@@ -225,10 +230,15 @@ async function scan(sha256, file) {
       return { status: 'pending' };
     }
     if (!r.ok) return { status: 'error' };
-    const s = (await r.json()).data.attributes.last_analysis_stats;
-    return { status: s.malicious + s.suspicious ? 'flagged' : 'clean', malicious: s.malicious, suspicious: s.suspicious, total: s.harmless + s.undetected + s.malicious + s.suspicious };
+    const at = (await r.json()).data.attributes, s = at.last_analysis_stats;
+    const engines = Object.entries(at.last_analysis_results || {}).filter(([, x]) => x.category === 'malicious').map(([k, x]) => k + (x.result ? ' (' + x.result + ')' : '')).slice(0, 10);
+    return { status: scanStatus(s.malicious), malicious: s.malicious, suspicious: s.suspicious, total: s.harmless + s.undetected + s.malicious + s.suspicious, engines };
   } catch { return { status: 'error' }; }
 }
+// Blocage seulement si au moins BLOCK_AT antivirus sur ~65 classent le fichier malveillant : une ou deux alertes isolées
+// (détections « génériques » ou heuristiques, « suspect ») sont presque toujours des faux positifs ; elles sont affichées, sans bloquer.
+const BLOCK_AT = Math.max(1, Number(env.VT_BLOCK_AT) || 3);
+const scanStatus = m => m >= BLOCK_AT ? 'flagged' : m > 0 ? 'minor' : 'clean';
 // Version hébergée sur GitHub : si VirusTotal ne connaît pas le fichier, on le télécharge pour le lui envoyer
 async function scanVersion(v, upload = true) {
   if (!v.url) return scan(v.sha256, versionFile(v));
@@ -238,6 +248,10 @@ async function scanVersion(v, upload = true) {
 async function saveScan(vid, s) {
   const before = await q('SELECT scan_status, app_id, version, platform FROM versions WHERE id=?').get(vid);
   await q('UPDATE versions SET scan_status=?, scan_detail=?, scanned_at=? WHERE id=?').run(s.status, JSON.stringify(s), now(), vid);
+  if (s.status === 'minor' && before?.scan_status !== 'minor') {
+    const a = await getApp(before.app_id);
+    alertAdmin(`ℹ️ ${a?.name} ${before.platform} ${before.version} : ${s.malicious} antivirus sur ${s.total} a émis une alerte (${(s.engines || []).join(', ')}). Téléchargement maintenu (faux positif probable).`);
+  }
   if (s.status === 'flagged' && before?.scan_status !== 'flagged') {
     const a = await getApp(before.app_id);
     await ledgerAdd('blocage antivirus', { app: a?.name, version: before.version, platform: before.platform, malicious: s.malicious });
