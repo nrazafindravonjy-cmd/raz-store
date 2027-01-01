@@ -452,14 +452,14 @@ let CONFIG = { email: false };
 chrome();
 api('/api/config').then(c => { CONFIG = c; if (c.cloud) document.querySelectorAll('a[href="/hors-ligne"]').forEach(a => a.remove()); }).catch(() => {}).finally(route);
 // Pré-chargement dès que le doigt touche (ou la souris survole) un lien vers une fiche : la donnée est souvent prête avant le clic
-const warm = e => { const h = e.target.closest?.('a[href^="/app/"]')?.getAttribute('href'); const m = h && h.match(/^\/app\/([a-z0-9][a-z0-9-]{0,29})$/); if (m && !BETA) prefetch(`/api/apps/${m[1]}?pub=1`); };
+const warm = e => { if (e.target.closest?.('a[href="/idees"]')) return prefetch('/api/ideas'); const h = e.target.closest?.('a[href^="/app/"]')?.getAttribute('href'); const m = h && h.match(/^\/app\/([a-z0-9][a-z0-9-]{0,29})$/); if (m && !BETA) prefetch(`/api/apps/${m[1]}?pub=1`); };
 document.addEventListener('pointerover', warm, { passive: true }); document.addEventListener('touchstart', warm, { passive: true });
 document.addEventListener('focusin', warm);
 // Et, une fois la page affichée et le réseau calme, les fiches visibles (12 au plus) et la page développeur
 const idle = window.requestIdleCallback || (f => setTimeout(f, 1200));
 addEventListener('load', () => idle(() => { if (BETA || navigator.connection?.saveData) return;
   [...new Set([...document.querySelectorAll('a[href^="/app/"]')].map(x => x.getAttribute('href').match(/^\/app\/([a-z0-9][a-z0-9-]{0,29})$/)?.[1]).filter(Boolean))].slice(0, 12).forEach(id => prefetch(`/api/apps/${id}?pub=1`));
-  prefetch('/api/developer'); prefetch('/api/apps'); }));
+  prefetch('/api/developer'); prefetch('/api/apps'); prefetch('/api/ideas'); }));
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).then(r => r.update()).catch(() => {});
   // Nouvelle version installée pendant la visite : rechargement, une seule fois

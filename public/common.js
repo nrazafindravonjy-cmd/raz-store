@@ -21,7 +21,7 @@ function toast(msg) { const t = document.createElement('div'); t.className = 'to
 const BOOT = (() => { try { return JSON.parse(document.getElementById('boot')?.textContent || '{}'); } catch { return {}; } })();
 // Données publiques gardées en mémoire pendant la visite : une page déjà vue (ou survolée) s'affiche sans attendre le réseau,
 // puis se met à jour en arrière-plan si la copie a plus de 30 s.
-const MEMO = new Map(), MEMO_OK = /^\/api\/(apps(\/[a-z0-9][a-z0-9-]{0,29}\?pub=1)?|developer|config|ledger)$/;
+const MEMO = new Map(), MEMO_OK = /^\/api\/(apps(\/[a-z0-9][a-z0-9-]{0,29}\?pub=1)?|developer|config|ledger|ideas)$/;
 const memoGet = url => { const p = fetch(url, { credentials: 'same-origin' }).then(async r => { if (!r.ok) throw 0; return r.json(); });
   MEMO.set(url, { t: Date.now(), p }); p.catch(() => MEMO.delete(url)); return p; };
 function prefetch(url) { if (MEMO_OK.test(url) && !MEMO.has(url)) memoGet(url).catch(() => {}); }

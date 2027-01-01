@@ -614,11 +614,13 @@ const powSign = c => crypto.createHmac('sha256', SALT).update('pow:' + c).digest
 const leadingZeroBits = buf => { let n = 0; for (const b of buf) { if (b === 0) { n += 8; continue; } return n + Math.clz32(b) - 24; } return n; };
 async function ideasState(me) {
   const season = seasonOf(), week = weekOf();
-  const rows = await q(`SELECT i.*, COALESCE((SELECT SUM(n) FROM idea_votes v WHERE v.idea_id=i.id AND v.season=?),0) score,
+  // Les trois lectures partent en même temps (une seule attente réseau vers la base au lieu de trois)
+  const [rows, usedRow, win] = await Promise.all([q(`SELECT i.*, COALESCE((SELECT SUM(n) FROM idea_votes v WHERE v.idea_id=i.id AND v.season=?),0) score,
     COALESCE((SELECT SUM(n) FROM idea_votes v WHERE v.idea_id=i.id AND v.voter=? AND v.week=?),0) mine
-    FROM ideas i WHERE i.stage IN ('open','building','released') OR (i.stage='pending' AND i.proposer=?) ORDER BY score DESC, i.created_at`).all(season, me, week, me);
-  const used = +(await q('SELECT COALESCE(SUM(n),0) n FROM idea_votes WHERE voter=? AND week=?').get(me, week)).n;
-  const win = await q(`SELECT i.title, i.author, SUM(v.n) score FROM idea_votes v JOIN ideas i ON i.id=v.idea_id WHERE v.season=? GROUP BY i.id ORDER BY score DESC LIMIT 1`).get(prevSeason());
+    FROM ideas i WHERE i.stage IN ('open','building','released') OR (i.stage='pending' AND i.proposer=?) ORDER BY score DESC, i.created_at`).all(season, me, week, me),
+    q('SELECT COALESCE(SUM(n),0) n FROM idea_votes WHERE voter=? AND week=?').get(me, week),
+    q(`SELECT i.title, i.author, SUM(v.n) score FROM idea_votes v JOIN ideas i ON i.id=v.idea_id WHERE v.season=? GROUP BY i.id ORDER BY score DESC LIMIT 1`).get(prevSeason())]);
+  const used = +usedRow.n;
   return { season: { id: season, endsAt: seasonEnd() }, tokens: TOKENS, tokensLeft: Math.max(0, TOKENS - used), lastWinner: win && +win.score ? { title: win.title, author: win.author, season: prevSeason() } : null,
     ideas: rows.map(i => ({ id: i.id, title: i.title, pitch: i.pitch, author: i.author || '', stage: i.stage, appId: i.app_id || null, score: +i.score, mine: +i.mine, proposedByMe: i.proposer === me })) };
 }
