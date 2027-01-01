@@ -154,10 +154,12 @@ test('avis modérés et signalements', async () => {
 });
 
 test('pages : aperçus de partage, référencement', async () => {
-  const html = (await call('/app/' + winId)).body.toString();
+  const old = await call('/app/' + winId); assert.equal(old.status, 301, 'ancienne adresse redirigée vers le nom de l’app');
+  const path = old.headers.location || old.headers.get?.('location'); assert.match(path, /^\/app\/[a-z0-9-]+$/);
+  const html = (await call(path)).body.toString();
   assert.match(html, /<meta property="og:title" content="Outil — RAZ Store">/);
   assert.match(html, /"@type":"SoftwareApplication"/);
-  assert.match((await call('/sitemap.xml')).body.toString(), new RegExp(`/app/${winId}`));
+  assert.match((await call('/sitemap.xml')).body.toString(), new RegExp(path));
   assert.match((await call('/robots.txt')).body.toString(), /Disallow: \/admin/);
   assert.equal((await call('/../server.js')).status, 404);
 });

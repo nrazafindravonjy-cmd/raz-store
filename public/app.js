@@ -11,15 +11,15 @@ function chrome() {
   sel.onchange = () => { localStorage.setItem('lang', sel.value); const u = new URL(location.href); if (sel.value === 'fr') u.searchParams.delete('lang'); else u.searchParams.set('lang', sel.value); location.href = u; };
 }
 const fresh = a => Date.now() - new Date(a.updatedAt) < 7 * 864e5 && new Date(a.updatedAt) - new Date(a.createdAt) > 3600e3;
-const card = a => `<a class="item" href="/app/${a.id}">${iconHtml(a)}
+const card = a => `<a class="item" href="${appPath(a)}">${iconHtml(a)}
   <div><h3>${esc(a.name)}${fresh(a) ? ` <span class="pill">${T.updatedBadge}</span>` : ''}</h3><p>${esc(a.tagline || a.category)}</p></div>
   <div class="mini">${a.rating ? `<span class="star">★ ${fmtRating(a.rating)}</span>` : ''}<span>${esc(a.builds.map(b => b.platform).join(' · '))}</span></div></a>`;
 // Vitrine : une app en grand format (icône, accroche, capture, téléchargement), pour les catalogues courts
 const showcase = a => { const b = a.builds.length ? bestBuild(a.builds) : null;
-  return `<article class="show"><a class="show-main" href="/app/${a.id}">${iconHtml(a)}<div><h2>${esc(a.name)}</h2><p>${esc(a.tagline || a.category)}</p>
+  return `<article class="show"><a class="show-main" href="${appPath(a)}">${iconHtml(a)}<div><h2>${esc(a.name)}</h2><p>${esc(a.tagline || a.category)}</p>
     <div class="mini">${a.rating ? `<span class="star">★ ${fmtRating(a.rating)}</span>` : ''}<span>${esc(a.category)}</span><span>${esc(a.builds.map(x => x.platform).join(' · '))}</span></div></div></a>
-    ${a.shots?.length ? `<a class="show-shot" href="/app/${a.id}" tabindex="-1" aria-hidden="true"><img src="/shot/${a.shots[0]}" alt="" loading="lazy"></a>` : ''}
-    <div class="cta">${b ? dlButton(b, a.id) : ''}<a class="btn ghost" href="/app/${a.id}">${T.seeApp}</a></div></article>`; };
+    ${a.shots?.length ? `<a class="show-shot" href="${appPath(a)}" tabindex="-1" aria-hidden="true"><img src="/shot/${a.shots[0]}" alt="" loading="lazy"></a>` : ''}
+    <div class="cta">${b ? dlButton(b, a.id) : ''}<a class="btn ghost" href="${appPath(a)}">${T.seeApp}</a></div></article>`; };
 const ico = d => `<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
 const SEC_ICONS = [
   ico('<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="m9 14 2 2 4-4"/>'), // contenu vérifié
@@ -42,7 +42,7 @@ async function home() {
     <section class="intro">
       <h1>${T.heroA}</h1>
     </section>
-    ${star ? `<a class="hero" href="/app/${star.id}">${iconHtml(star)}<div><small>${T.featured}</small><h2>${esc(star.name)}</h2><p>${esc(star.tagline || '')}</p><span class="btn primary">${T.see}</span></div></a>` : ''}
+    ${star ? `<a class="hero" href="${appPath(star)}">${iconHtml(star)}<div><small>${T.featured}</small><h2>${esc(star.name)}</h2><p>${esc(star.tagline || '')}</p><span class="btn primary">${T.see}</span></div></a>` : ''}
     ${apps.length >= 4 ? row(T.newest, [...apps].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 6)) + row(T.popular, [...apps].sort((a, b) => b.downloads - a.downloads).slice(0, 6)) : ''}
     <div class="tools">
       <div class="chips" role="group" aria-label="${T.categories}"><button class="chip" aria-pressed="true" data-c="">${T.all}</button>${cats.map(c => `<button class="chip" aria-pressed="false" data-c="${esc(c)}">${esc(c)}</button>`).join('')}</div>
@@ -105,11 +105,13 @@ async function detail(id) {
     // mon avis n'est demandé que si cet appareil en a déjà laissé un sur cette app (sinon rien à attendre)
     : await Promise.all([api(`/api/apps/${id}?pub=1`), localStorage.getItem('rev_' + id) ? api(`/api/apps/${id}/mine`).catch(() => ({ mine: null })) : { mine: null }]).then(([d, m]) => ({ ...d, mine: m.mine })); }
   catch { view.innerHTML = `<a class="back" href="/">${T.back}</a><p class="empty">${T.notFound}</p>`; return; }
+  id = a.id; // adresse par nom : la suite (avis, signalement, suivi) utilise l'identifiant
+  if (a.slug && location.pathname !== appPath(a)) history.replaceState(null, '', appPath(a) + location.search + location.hash);
   document.title = a.name + ' — RAZ Store';
   const best = bestBuild(a.builds), others = a.builds.filter(b => b !== best);
   const [scanIcon, scanTitle, scanText] = scanLine(best?.scan);
   const android = a.builds.find(b => b.platform === 'Android' && b.scan.status !== 'flagged');
-  const url = location.origin + (a.slug ? '/' + a.slug : '/app/' + a.id);
+  const url = location.origin + appPath(a);
   const pushOk = 'PushManager' in window && 'serviceWorker' in navigator;
   view.innerHTML = `
     ${a.preview ? `<p class="banner">${T.preview}</p>` : ''}
@@ -419,7 +421,7 @@ async function offline() {
 // --- Navigation ---
 const PAGES = { '/bientot': ideasPage, '/idees': ideasPage, '/dev': devPage, '/transparence': ledger, '/hors-ligne': offline, '/mentions-legales': legalPage, '/confidentialite': legalPage, '/conditions': legalPage };
 function route() {
-  const m = location.pathname.match(/^\/app\/([a-f0-9]{12})$/), page = PAGES[location.pathname];
+  const m = location.pathname.match(/^\/app\/([a-z0-9][a-z0-9-]{0,29})$/), page = PAGES[location.pathname];
   const go = () => (m ? detail(m[1]) : page ? page() : home()).catch(err => toast(err.message));
   document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches ? document.startViewTransition(go) : go();
   document.querySelectorAll('.top nav a').forEach(a => a.toggleAttribute('aria-current', a.getAttribute('href') === location.pathname));
@@ -450,13 +452,13 @@ let CONFIG = { email: false };
 chrome();
 api('/api/config').then(c => { CONFIG = c; if (c.cloud) document.querySelectorAll('a[href="/hors-ligne"]').forEach(a => a.remove()); }).catch(() => {}).finally(route);
 // Pré-chargement dès que le doigt touche (ou la souris survole) un lien vers une fiche : la donnée est souvent prête avant le clic
-const warm = e => { const h = e.target.closest?.('a[href^="/app/"]')?.getAttribute('href'); const m = h && h.match(/^\/app\/([a-f0-9]{12})/); if (m && !BETA) prefetch(`/api/apps/${m[1]}?pub=1`); };
+const warm = e => { const h = e.target.closest?.('a[href^="/app/"]')?.getAttribute('href'); const m = h && h.match(/^\/app\/([a-z0-9][a-z0-9-]{0,29})$/); if (m && !BETA) prefetch(`/api/apps/${m[1]}?pub=1`); };
 document.addEventListener('pointerover', warm, { passive: true }); document.addEventListener('touchstart', warm, { passive: true });
 document.addEventListener('focusin', warm);
 // Et, une fois la page affichée et le réseau calme, les fiches visibles (12 au plus) et la page développeur
 const idle = window.requestIdleCallback || (f => setTimeout(f, 1200));
 addEventListener('load', () => idle(() => { if (BETA || navigator.connection?.saveData) return;
-  [...new Set([...document.querySelectorAll('a[href^="/app/"]')].map(x => x.getAttribute('href').match(/^\/app\/([a-f0-9]{12})/)?.[1]).filter(Boolean))].slice(0, 12).forEach(id => prefetch(`/api/apps/${id}?pub=1`));
+  [...new Set([...document.querySelectorAll('a[href^="/app/"]')].map(x => x.getAttribute('href').match(/^\/app\/([a-z0-9][a-z0-9-]{0,29})$/)?.[1]).filter(Boolean))].slice(0, 12).forEach(id => prefetch(`/api/apps/${id}?pub=1`));
   prefetch('/api/developer'); prefetch('/api/apps'); }));
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).then(r => r.update()).catch(() => {});

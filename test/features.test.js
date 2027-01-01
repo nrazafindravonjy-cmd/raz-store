@@ -70,7 +70,7 @@ test('brouillon invisible, puis rendu public', async () => {
   const r2 = await publish({ id: app.id, name: 'Secret', slug: 'secret' });
   assert.equal(r2.status, 200);
   assert.equal((await anon('/api/apps')).body.length, 1);
-  const s = await anon('/secret'); assert.equal(s.status, 301); assert.equal(s.headers.get('location'), '/app/' + app.id);
+  const s = await anon('/secret'); assert.equal(s.status, 301); assert.equal(s.headers.get('location'), '/app/secret');
   assert.equal((await publish({ id: app.id, name: 'Secret', slug: 'admin' })).status, 400, 'mot réservé');
 });
 

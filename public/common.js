@@ -7,6 +7,7 @@ const fmtNum = n => new Intl.NumberFormat(LOCALE, { notation: 'compact' }).forma
 const fmtRating = r => new Intl.NumberFormat(LOCALE, { maximumFractionDigits: 1 }).format(r);
 const fmtDate = d => new Date(d).toLocaleDateString(LOCALE, { day: 'numeric', month: 'short', year: 'numeric' });
 const fmtCert = h => h ? h.toUpperCase().match(/../g).join(':') : '';
+const appPath = a => '/app/' + (a.slug || a.id);
 const iconHtml = a => `<div class="icon">${a.hasIcon ? `<img src="/icon/${a.id}?v=${encodeURIComponent(a.updatedAt)}" alt="" loading="lazy">` : esc(a.name.slice(0, 1).toUpperCase())}</div>`;
 const CHECK = '<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="9" fill="var(--ok)"/><path d="M5 9.3l2.6 2.5L13 6.5" stroke="#fff" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const WAIT = '<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="8" fill="none" stroke="var(--soft)" stroke-width="2" stroke-dasharray="3 3"/></svg>';
@@ -20,7 +21,7 @@ function toast(msg) { const t = document.createElement('div'); t.className = 'to
 const BOOT = (() => { try { return JSON.parse(document.getElementById('boot')?.textContent || '{}'); } catch { return {}; } })();
 // Données publiques gardées en mémoire pendant la visite : une page déjà vue (ou survolée) s'affiche sans attendre le réseau,
 // puis se met à jour en arrière-plan si la copie a plus de 30 s.
-const MEMO = new Map(), MEMO_OK = /^\/api\/(apps(\/[a-f0-9]{12}\?pub=1)?|developer|config|ledger)$/;
+const MEMO = new Map(), MEMO_OK = /^\/api\/(apps(\/[a-z0-9][a-z0-9-]{0,29}\?pub=1)?|developer|config|ledger)$/;
 const memoGet = url => { const p = fetch(url, { credentials: 'same-origin' }).then(async r => { if (!r.ok) throw 0; return r.json(); });
   MEMO.set(url, { t: Date.now(), p }); p.catch(() => MEMO.delete(url)); return p; };
 function prefetch(url) { if (MEMO_OK.test(url) && !MEMO.has(url)) memoGet(url).catch(() => {}); }

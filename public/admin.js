@@ -174,7 +174,7 @@ const FIELDS = cur => `
   ${[['en', 'Anglais']].map(([l, n]) => `<label>Accroche · ${n}<input name="tagline_${l}" maxlength="90" value="${esc(cur?.i18n?.[l]?.tagline || '')}"></label>
     <label>Description · ${n}<textarea name="description_${l}" rows="5" maxlength="4000">${esc(cur?.i18n?.[l]?.description || '')}</textarea></label>`).join('')}
   <p class="muted">Laissez vide pour afficher le texte français.</p></details>
-  <div class="row"><label>Lien court (store/<b>nom</b>)<input name="slug" maxlength="30" pattern="[a-z0-9-]*" placeholder="meteo" value="${esc(cur?.slug || '')}"></label>
+  <div class="row"><label>Adresse de la fiche (store/app/<b>nom</b>) <small>vide : tirée du nom de l’app</small><input name="slug" maxlength="30" pattern="[a-z0-9-]*" placeholder="meteo" value="${esc(cur?.slug || '')}"></label>
     <label>Dépôt GitHub (publication auto)<input name="github_repo" maxlength="100" placeholder="moi/mon-app" value="${esc(cur?.githubRepo || '')}"></label></div>
   <label class="inline"><input type="checkbox" name="featured" value="1" ${cur?.featured ? 'checked' : ''}> Mettre à la une sur l'accueil</label>
   <label class="inline"><input type="checkbox" name="draft" value="1" ${cur?.draft ? 'checked' : ''}> Brouillon (visible par vous seul, via « Voir »)</label>

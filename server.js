@@ -123,6 +123,7 @@ const init = () => ready ||= (async () => {
   }
   // Traductions fournies dans seed/i18n.json : appliquées une fois, seulement là où il n'y en a pas encore
   const i18nFile = path.join(__dirname, 'seed', 'i18n.json');
+  for (const a of await q('SELECT id, name FROM apps WHERE slug IS NULL').all()) await q('UPDATE apps SET slug=? WHERE id=?').run(await autoSlug(a.name, a.id), a.id);
   // Versions bloquées avec l'ancienne règle (dès 1 alerte) : reclassées selon le seuil actuel
   for (const v of await q("SELECT id, scan_detail FROM versions WHERE scan_status='flagged'").all()) {
     const d = JSON.parse(v.scan_detail || '{}'), st = d.real !== undefined ? scanStatus(d.real, d.malicious || 0) : d.engines ? scanStatus(d.engines.filter(e => !e.endsWith('[ignoré]')).length, d.malicious || 0) : (d.malicious || 0) >= 3 ? 'flagged' : 'minor';
@@ -260,7 +261,16 @@ async function saveScan(vid, s) {
 const versionFile = v => path.join(DATA, 'files', v.id + v.ext);
 
 // ---------- Visibilité : brouillons, bêta, publication programmée ----------
-const getApp = async id => isId(id) ? q('SELECT * FROM apps WHERE id=?').get(id) : undefined;
+// Une app se retrouve par son identifiant ou par son nom d'adresse (ex. « myphd-journey »)
+const getApp = async id => isId(id) ? q('SELECT * FROM apps WHERE id=?').get(id) : /^[a-z0-9][a-z0-9-]{0,29}$/.test(String(id)) ? q('SELECT * FROM apps WHERE slug=?').get(id) : undefined;
+const appPath = a => '/app/' + (a.slug || a.id);
+// Nom d'adresse tiré du nom de l'app : minuscules, sans accents, tirets ; unique (suffixe -2, -3… si besoin)
+async function autoSlug(name, id) {
+  const base = String(name).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 26).replace(/-+$/, '') || 'app';
+  for (let i = 1; i < 50; i++) { const c = i === 1 ? base : `${base}-${i}`;
+    if (slugOk(c) && !isId(c) && !await q('SELECT 1 FROM apps WHERE slug=? AND id<>?').get(c, id)) return c; }
+  return null;
+}
 const getVersion = async id => isId(id) ? q('SELECT * FROM versions WHERE id=?').get(id) : undefined;
 const isLive = v => v.published_at <= now();
 async function versionsOf(appId, { beta = false, admin = false } = {}) {
@@ -344,7 +354,7 @@ async function notifySubscribers(v) {
   const a = await getApp(v.app_id); if (!a || a.draft) return;
   const title = `${a.name} ${v.version}`;
   for (const s of await q('SELECT * FROM subs WHERE app_id=? AND confirmed=1').all(a.id)) {
-    const L = S(s.lang), lq = LANGS.includes(s.lang) && s.lang !== 'fr' ? '?lang=' + s.lang : '', url = `${ORIGIN()}/app/${a.id}${lq}`, notes = notesIn(v, s.lang), body = notes.split('\n')[0].slice(0, 120) || L.newVer;
+    const L = S(s.lang), lq = LANGS.includes(s.lang) && s.lang !== 'fr' ? '?lang=' + s.lang : '', url = `${ORIGIN()}${appPath(a)}${lq}`, notes = notesIn(v, s.lang), body = notes.split('\n')[0].slice(0, 120) || L.newVer;
     try {
       if (s.kind === 'push') {
         const st = await push.send({ endpoint: s.target, keys: JSON.parse(s.keys) }, { title, body, url, icon: a.icon ? `/icon/${a.id}` : '/icon-192.png' }, VAPID, MAIL_FROM ? 'mailto:' + MAIL_FROM : ORIGIN());
@@ -517,27 +527,27 @@ const mineOf = async (id, req) => await q('SELECT stars, comment, approved FROM 
 on('GET', '/api/apps/:id', async (req, res, id) => {
   const a = await getApp(id); if (!await canSee(a, req)) return json(res, 404, { error: 'App introuvable' });
   const d = await appDetail(a, req, betaOk(a, req) || await isAdmin(req));
-  json(res, 200, qs(req).get('pub') === '1' ? d : { ...d, mine: await mineOf(id, req) });
+  json(res, 200, qs(req).get('pub') === '1' ? d : { ...d, mine: await mineOf(a.id, req) });
 });
-on('GET', '/api/apps/:id/mine', async (req, res, id) => json(res, 200, { mine: isId(id) ? await mineOf(id, req) : null }));
+on('GET', '/api/apps/:id/mine', async (req, res, id) => { const a = await getApp(id); json(res, 200, { mine: a ? await mineOf(a.id, req) : null }); });
 on('GET', '/api/hashes', async (req, res) => json(res, 200, await q(`SELECT a.name app, a.id appId, v.version, v.platform, v.sha256, v.filename FROM versions v JOIN apps a ON a.id=v.app_id
   WHERE a.draft=0 AND v.published_at<=? AND v.scan_status<>'flagged'`).all(now()), { 'Cache-Control': 'no-cache' }));
 on('GET', '/api/apps/:id/latest', async (req, res, id) => {
   const cors = { 'Access-Control-Allow-Origin': '*', 'Cross-Origin-Resource-Policy': 'cross-origin', 'Cache-Control': 'public, max-age=300' };
-  const a = await getApp(id); if (!a || a.draft) return json(res, 404, { error: 'App introuvable' }, cors);
+  const a = await getApp(id); if (!a || a.draft) return json(res, 404, { error: 'App introuvable' }, cors); id = a.id;
   const platform = qs(req).get('platform'), channel = qs(req).get('channel') === 'beta' && betaOk(a, req) ? 'beta' : 'stable';
   const builds = latestBuilds((await versionsOf(id, { beta: channel === 'beta' })).filter(v => v.channel === channel))
     .filter(v => (!platform || v.platform.toLowerCase() === platform.toLowerCase()) && v.scan_status !== 'flagged')
     .map(v => ({ version: v.version, platform: v.platform, channel: v.channel, url: originOf(req) + (v.platform === 'Web' ? `/play/${id}/` : `/download/${v.id}`),
       size: v.size, sha256: v.sha256, signature: v.signature, certSha256: v.cert_sha256, notes: v.notes, publishedAt: v.published_at }));
   if (platform && !builds.length) return json(res, 404, { error: 'Aucune version pour cette plateforme' }, cors);
-  json(res, 200, { id, name: a.name, page: `${originOf(req)}/app/${id}`, publicKey: `${originOf(req)}/api/public-key`, builds }, cors);
+  json(res, 200, { id, name: a.name, page: `${originOf(req)}${appPath(a)}`, publicKey: `${originOf(req)}/api/public-key`, builds }, cors);
 });
 on('OPTIONS', '/api/apps/:id/latest', (req, res) => { res.writeHead(204, { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET' }); res.end(); });
 
 on('POST', '/api/apps/:id/reviews', async (req, res, id) => {
   if (await limited(req, 'review', 6, 60e3, true)) return json(res, 429, { error: 'Trop d’avis, réessayez dans une minute' });
-  const a = await getApp(id); if (!a || a.draft) return json(res, 404, { error: 'App introuvable' });
+  const a = await getApp(id); if (!a || a.draft) return json(res, 404, { error: 'App introuvable' }); id = a.id;
   const { stars, comment } = await readJson(req);
   if (!Number.isInteger(stars) || stars < 1 || stars > 5) return json(res, 400, { error: 'Choisissez une note de 1 à 5' });
   const text = clean(comment, 500);
@@ -549,7 +559,7 @@ on('POST', '/api/apps/:id/reviews', async (req, res, id) => {
 const REASONS = ['malware', 'bug', 'content', 'other'];
 on('POST', '/api/apps/:id/report', async (req, res, id) => {
   if (await limited(req, 'report', 3, 3600e3, true)) return json(res, 429, { error: 'Trop de signalements, réessayez plus tard' });
-  const a = await getApp(id); if (!a || a.draft) return json(res, 404, { error: 'App introuvable' });
+  const a = await getApp(id); if (!a || a.draft) return json(res, 404, { error: 'App introuvable' }); id = a.id;
   const { reason, message } = await readJson(req);
   if (!REASONS.includes(reason)) return json(res, 400, { error: 'Choisissez un motif' });
   await q('INSERT INTO reports(app_id,reason,message,created_at) VALUES(?,?,?,?)').run(id, reason, clean(message, 1000), now());
@@ -559,7 +569,7 @@ on('POST', '/api/apps/:id/report', async (req, res, id) => {
 // Abonnement aux nouvelles versions : notification du navigateur ou email (double confirmation)
 on('POST', '/api/apps/:id/subscribe', async (req, res, id) => {
   if (await limited(req, 'sub', 10, 3600e3, true)) return json(res, 429, { error: 'Trop de demandes, réessayez plus tard' });
-  const a = await getApp(id); if (!a || a.draft) return json(res, 404, { error: 'App introuvable' });
+  const a = await getApp(id); if (!a || a.draft) return json(res, 404, { error: 'App introuvable' }); id = a.id;
   const body = await readJson(req, 4096), lang = clean(body.lang, 5);
   if (body.push) {
     const { endpoint, keys } = body.push;
@@ -892,10 +902,11 @@ on('POST', '/api/admin/apps', async (req, res) => {
   if (!existing && !token && !source && !webUrl) return json(res, 400, { error: 'Ajoutez le fichier de l’app ou le lien de l’app web' });
   const name = clean(f('name'), 50) || existing?.name;
   if (!name) return json(res, 400, { error: 'Donnez un nom à l’app' });
-  const slug = clean(f('slug'), 30).toLowerCase() || null;
+  let slug = clean(f('slug'), 30).toLowerCase() || null;
   if (slug && !slugOk(slug)) return json(res, 400, { error: 'Lien court : lettres minuscules, chiffres et tirets, 30 caractères maximum (mots réservés interdits)' });
   const id = existing?.id || newId();
   if (slug && await q('SELECT 1 FROM apps WHERE slug=? AND id<>?').get(slug, id)) return json(res, 400, { error: 'Ce lien court est déjà pris' });
+  if (!slug) slug = await autoSlug(name, id);
   const repo = clean(f('github_repo'), 100);
   if (repo && !/^[\w.-]+\/[\w.-]+$/.test(repo)) return json(res, 400, { error: 'Dépôt GitHub : format propriétaire/nom' });
   const videoUrl = clean(f('videoUrl'), 500);
@@ -1108,8 +1119,8 @@ async function appPage(req, res, a0, p) {
     inLanguage: lg, operatingSystem: builds.map(b => b.platform === 'Web' ? L.browser : b.platform).join(', ') || undefined,
     softwareVersion: builds[0]?.version, image: a.icon ? `${o}/icon/${a.id}` : undefined, offers: { '@type': 'Offer', price: '0', priceCurrency: 'EUR' },
     aggregateRating: +r.n ? { '@type': 'AggregateRating', ratingValue: r.avg, ratingCount: r.n } : undefined };
-  const boot = a0.draft ? null : { [`/api/apps/${a.id}?pub=1`]: await appDetail(a0, req, false), '/api/config': configOf() };
-  page(req, res, 'index.html', { boot, title: `${a.name} — RAZ Store`, description: summary(a) || L.dl(a.name), path: `/app/${a.id}`,
+  const boot = a0.draft ? null : { [`/api/apps/${a0.slug || a.id}?pub=1`]: await appDetail(a0, req, false), '/api/config': configOf() };
+  page(req, res, 'index.html', { boot, title: `${a.name} — RAZ Store`, description: summary(a) || L.dl(a.name), path: appPath(a0),
     body: `<h1>${escHtml(a.name)}</h1>${a.tagline ? `<p>${escHtml(a.tagline)}</p>` : ''}${paras(a.description)}<p><a href="${langUrl('/', lg)}">RAZ Store</a></p>`,
     image: a.icon ? '/icon/' + a.id : null, ld, noindex: !!a.draft || qs(req).has('beta'), feed: `/feed/${a.id}` });
 }
@@ -1120,26 +1131,28 @@ const SPA = { '/idees': ['Idées — RAZ Store', 'Proposez l’app dont vous ave
   '/hors-ligne': ['Pack hors-ligne — RAZ Store', 'Téléchargez plusieurs apps en un fichier et vérifiez un fichier reçu, même sans internet.'] };
 async function serveStatic(req, res, p) {
   const meta0 = {};
-  const m = p.match(/^\/app\/([a-f0-9]{12})$/);
+  const m = p.match(/^\/app\/([a-z0-9][a-z0-9-]{0,29})$/);
   const lg = LANGS.includes(qs(req).get('lang')) ? qs(req).get('lang') : 'fr', L = S(lg);
-  if (m) { const a = await getApp(m[1]); return await canSee(a, req) ? appPage(req, res, a, p) : page(req, res, 'index.html', { title: L.appNotFound + ' — RAZ Store', description: '', path: p, status: 404, noindex: true }); }
-  if (p === '/') { meta0.boot = { '/api/config': configOf(), '/api/apps': await publicApps() }; const list = (await q('SELECT id, name, tagline, description, i18n FROM apps WHERE draft=0 ORDER BY updated_at DESC').all()).map(a => loc(a, lg));
+  if (m) { const a = await getApp(m[1]);
+    if (a && a.slug && m[1] !== a.slug) { const q0 = new URL(req.url, 'http://x').search; return redirect(res, appPath(a) + q0, 301); }
+    return await canSee(a, req) ? appPage(req, res, a, p) : page(req, res, 'index.html', { title: L.appNotFound + ' — RAZ Store', description: '', path: p, status: 404, noindex: true }); }
+  if (p === '/') { meta0.boot = { '/api/config': configOf(), '/api/apps': await publicApps() }; const list = (await q('SELECT id, slug, name, tagline, description, i18n FROM apps WHERE draft=0 ORDER BY updated_at DESC').all()).map(a => loc(a, lg));
     return page(req, res, 'index.html', { boot: meta0.boot, title: 'RAZ Store — Apps That Matter', description: L.homeD, path: '/',
-    body: `<h1>Apps That <em class="grad">Matter</em></h1><ul>${list.map(a => `<li><a href="${langUrl('/app/' + a.id, lg)}">${escHtml(a.name)}</a> — ${escHtml(summary(a))}</li>`).join('')}</ul>`,
+    body: `<h1>Apps That <em class="grad">Matter</em></h1><ul>${list.map(a => `<li><a href="${langUrl(appPath(a), lg)}">${escHtml(a.name)}</a> — ${escHtml(summary(a))}</li>`).join('')}</ul>`,
     ld: { '@context': 'https://schema.org', '@type': 'WebSite', name: 'RAZ Store', alternateName: 'Apps That Matter', url: originOf(req) + '/' } }); }
   if (p === '/bientot') { res.writeHead(301, { Location: '/idees' }); return res.end(); }
   if (SPA[p]) return page(req, res, 'index.html', { boot: p === '/dev' ? { '/api/config': configOf(), '/api/developer': await devInfo(), '/api/apps': await publicApps() } : { '/api/config': configOf() }, title: L.spa[p][0] + ' — RAZ Store', description: L.spa[p][1], path: p, noindex: CLOUD && p === '/hors-ligne' });
   if (p === '/admin') return page(req, res, 'admin.html', { title: 'Admin — RAZ Store', description: '', path: p, noindex: true });
   if (p === '/robots.txt') { res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end(`User-agent: *\nDisallow: /admin\nDisallow: /api/\nDisallow: /download/\nDisallow: /play/\nDisallow: /bundle\nSitemap: ${originOf(req)}/sitemap.xml\n`); }
   if (p === '/sitemap.xml') {
-    const urls = [['/', today()], ...Object.keys(SPA).filter(u => !(CLOUD && u === '/hors-ligne')).map(u => [u, today()]), ...(await q('SELECT id, updated_at FROM apps WHERE draft=0 ORDER BY updated_at DESC').all()).map(a => [`/app/${a.id}`, a.updated_at.slice(0, 10)])];
+    const urls = [['/', today()], ...Object.keys(SPA).filter(u => !(CLOUD && u === '/hors-ligne')).map(u => [u, today()]), ...(await q('SELECT id, slug, updated_at FROM apps WHERE draft=0 ORDER BY updated_at DESC').all()).map(a => [appPath(a), a.updated_at.slice(0, 10)])];
     res.writeHead(200, { 'Content-Type': 'application/xml; charset=utf-8' });
     const O = originOf(req), alts = u => LANGS.map(x => `<xhtml:link rel="alternate" hreflang="${x}" href="${escHtml(O + langUrl(u, x))}"/>`).join('') + `<xhtml:link rel="alternate" hreflang="x-default" href="${escHtml(O + u)}"/>`;
     return res.end(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">\n${urls.flatMap(([u, d]) => LANGS.map(x => `<url><loc>${escHtml(O + langUrl(u, x))}</loc><lastmod>${d}</lastmod>${alts(u)}</url>`)).join('\n')}\n</urlset>\n`);
   }
   // Lien court : /meteo → /app/<id>
   const short = p.match(/^\/([a-z0-9-]{1,30})$/);
-  if (short && !RESERVED.has(short[1])) { const a = await q('SELECT id FROM apps WHERE slug=? AND draft=0').get(short[1]); if (a) return redirect(res, `/app/${a.id}`, 301); }
+  if (short && !RESERVED.has(short[1])) { const a = await q('SELECT id, slug FROM apps WHERE slug=? AND draft=0').get(short[1]); if (a) return redirect(res, appPath(a), 301); }
   const fp = path.join(PUBLIC, path.normalize(p.slice(1)));
   if (!fp.startsWith(PUBLIC + path.sep) || /\.html$/.test(fp) || !fs.existsSync(fp) || !fs.statSync(fp).isFile()) return notFound(res);
   const cache = /\.(woff2?|ttf)$/.test(fp) ? { 'Cache-Control': 'public, max-age=31536000, immutable' } : { 'Cache-Control': 'no-cache' };
@@ -1148,12 +1161,12 @@ async function serveStatic(req, res, p) {
 
 // Réponses publiques mises en cache par le CDN de Vercel (au plus près du visiteur), jamais pour l'admin connecté.
 // Le navigateur revalide toujours (no-cache) ; le CDN garde la page 60 s et la ressert pendant qu'il la rafraîchit.
-const EDGE_PAGES = /^\/(?:|app\/[a-f0-9]{12}|idees|dev|transparence|mentions-legales|confidentialite|conditions|sitemap\.xml|robots\.txt|api\/(?:apps|config|developer|ledger|public-key))$/;
+const EDGE_PAGES = /^\/(?:|app\/[a-z0-9][a-z0-9-]{0,29}|idees|dev|transparence|mentions-legales|confidentialite|conditions|sitemap\.xml|robots\.txt|api\/(?:apps|config|developer|ledger|public-key))$/;
 const EDGE_FOREVER = /^\/(?:shot\/[a-f0-9]{12}|icon\/[a-f0-9]{12})$/;
 function edgeCache(req, res, pathname) {
   if (!CLOUD || !['GET', 'HEAD'].includes(req.method) || cookie(req).sid || qs(req).has('beta')) return;
   const forever = EDGE_FOREVER.test(pathname) && (pathname.startsWith('/shot/') || qs(req).has('v'));
-  const pubApp = /^\/api\/apps\/[a-f0-9]{12}$/.test(pathname) && qs(req).get('pub') === '1';
+  const pubApp = /^\/api\/apps\/[a-z0-9][a-z0-9-]{0,29}$/.test(pathname) && qs(req).get('pub') === '1';
   if (!forever && !pubApp && !EDGE_PAGES.test(pathname)) return;
   const write = res.writeHead.bind(res);
   res.writeHead = (code, ...rest) => {
