@@ -1,7 +1,8 @@
 // Service worker : store consultable hors ligne, page de vérification hors ligne, notifications de mise à jour.
-const CACHE = 'raz-v41';
+const CACHE = 'raz-v42';
 const SHELL = ['/', '/hors-ligne', '/style.css', '/i18n.js', '/i18n2.js', '/qr.js', '/common.js', '/app.js', '/legal.js', '/fonts/BodoniModa.woff2', '/icon-192.png', '/manifest.webmanifest', '/api/hashes'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())));
+// Nouvelle version du service worker : les pages ouvertes passent aussitôt dessus
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {
   const u = new URL(e.request.url);
@@ -14,7 +15,7 @@ self.addEventListener('fetch', e => {
   e.respondWith(fetch(e.request).then(r => {
     if (r.ok) { const copy = r.clone(); caches.open(CACHE).then(c => c.put(e.request, copy)); }
     return r;
-  }).catch(() => caches.match(e.request, { ignoreSearch: u.pathname.startsWith('/app/') }).then(r => r || (e.request.mode === 'navigate' ? caches.match('/') : Response.error()))));
+  }).catch(() => caches.match(e.request, { ignoreSearch: u.pathname.startsWith('/app/') || /\.(js|css)$/.test(u.pathname) }).then(r => r || (e.request.mode === 'navigate' ? caches.match('/') : Response.error()))));
 });
 self.addEventListener('push', e => {
   let d = {}; try { d = e.data.json(); } catch { d = { title: 'RAZ Store', body: e.data?.text() }; }

@@ -449,4 +449,9 @@ addEventListener('popstate', route);
 let CONFIG = { email: false };
 chrome();
 api('/api/config').then(c => { CONFIG = c; if (c.cloud) document.querySelectorAll('a[href="/hors-ligne"]').forEach(a => a.remove()); }).catch(() => {}).finally(route);
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).then(r => r.update()).catch(() => {});
+  // Nouvelle version installée pendant la visite : rechargement, une seule fois
+  const had = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && !window.__razReload) { window.__razReload = true; location.reload(); } });
+}

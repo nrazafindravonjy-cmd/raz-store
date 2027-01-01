@@ -23,6 +23,9 @@ async function api(url, opts = {}) {
   if (opts.json) { opts.body = JSON.stringify(opts.json); opts.headers = { 'Content-Type': 'application/json' }; delete opts.json; }
   const r = await fetch(url, { credentials: 'same-origin', ...opts });
   const data = await r.json().catch(() => ({}));
+  // Le site a été mis à jour depuis l'ouverture de la page : rechargement unique pour repartir sur la nouvelle version
+  const sv = r.headers.get('X-Raz-Version'), mine = document.querySelector('meta[name="raz-version"]')?.content;
+  if (sv && mine && sv !== mine && !opts.method && sessionStorage.getItem('raz-reloaded') !== sv) { sessionStorage.setItem('raz-reloaded', sv); location.reload(); return new Promise(() => {}); }
   if (!r.ok) throw Object.assign(new Error(trErr(data.error) || trErr('Erreur réseau')), data);
   return typeof LANG === 'undefined' || /^\/api\/admin/.test(url) ? data : localize(data);
 }

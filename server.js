@@ -435,7 +435,7 @@ const HEADERS = {
   'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), interest-cohort=()', 'Cross-Origin-Opener-Policy': 'same-origin',
   'Strict-Transport-Security': 'max-age=63072000; includeSubDomains',
 };
-const json = (res, code, body, extra = {}) => { res.writeHead(code, { ...HEADERS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...extra }); res.end(JSON.stringify(body)); };
+const json = (res, code, body, extra = {}) => { res.writeHead(code, { ...HEADERS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Raz-Version': SITE_VERSION, ...extra }); res.end(JSON.stringify(body)); };
 const sendFile = (res, fp, type, extra = {}) => { res.writeHead(200, { ...HEADERS, 'Content-Type': type, ...extra }); fs.createReadStream(fp).pipe(res); };
 const sendBuf = (res, buf, type, extra = {}) => { res.writeHead(200, { ...HEADERS, 'Content-Type': type, 'Content-Length': buf.length, ...extra }); res.end(buf); };
 const notFound = res => { res.writeHead(404, { ...HEADERS, 'Content-Type': 'text/plain; charset=utf-8' }); res.end('Introuvable'); };
@@ -1072,6 +1072,9 @@ const ldJson = obj => `<script type="application/ld+json">${JSON.stringify(obj).
 // Langue d'une page : ?lang=en ou ?lang=mg (une adresse par langue, pour que Google indexe chaque version), sinon français
 function reqLang(req) { const l = qs(req).get('lang'); if (LANGS.includes(l)) return l; const c = cookie(req).lang; return LANGS.includes(c) ? c : 'fr'; }
 const langUrl = (p, l) => l === 'fr' ? p : p + (p.includes('?') ? '&' : '?') + 'lang=' + l;
+// Version du site (une par déploiement) : ajoutée aux adresses des scripts et du style, et envoyée avec chaque réponse de l'API.
+// Une page ouverte avant une mise à jour le détecte et se recharge d'elle-même, au lieu de mélanger ancien et nouveau code.
+const SITE_VERSION = (env.VERCEL_DEPLOYMENT_ID || env.VERCEL_GIT_COMMIT_SHA || String(Date.now())).replace(/\W/g, '').slice(-12);
 function page(req, res, file, meta) {
   const o = originOf(req), l = LANGS.includes(qs(req).get('lang')) ? qs(req).get('lang') : 'fr', self = langUrl(meta.path, l);
   const alt = meta.noindex ? [] : [...LANGS.map(x => `<link rel="alternate" hreflang="${x}" href="${escHtml(o + langUrl(meta.path, x))}">`), `<link rel="alternate" hreflang="x-default" href="${escHtml(o + meta.path)}">`];
@@ -1084,6 +1087,7 @@ function page(req, res, file, meta) {
     meta.noindex ? '<meta name="robots" content="noindex">' : '', meta.feed ? `<link rel="alternate" type="application/atom+xml" href="${meta.feed}">` : '',
     `<meta name="twitter:card" content="summary">`, meta.ld ? ldJson(meta.ld) : ''].join('\n'))
     .replace('</head>', meta.boot ? `<script type="application/json" id="boot">${JSON.stringify(meta.boot).replace(/</g, '\\u003c')}</script>\n</head>` : '</head>')
+    .replace(/(src|href)="\/([\w-]+\.(?:js|css))"/g, `$1="/$2?v=${SITE_VERSION}"`).replace('</head>', `<meta name="raz-version" content="${SITE_VERSION}">\n</head>`)
     .replace('<main class="wrap" id="view"></main>', `<main class="wrap" id="view">${meta.body || ''}</main>`); // lisible sans JavaScript (moteurs de recherche), remplacé par l'app au chargement
   res.writeHead(meta.status || 200, { ...HEADERS, 'Content-Type': MIME['.html'], 'Cache-Control': 'no-cache' }); res.end(html);
 }
