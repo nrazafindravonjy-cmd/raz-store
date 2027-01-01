@@ -125,7 +125,7 @@ const init = () => ready ||= (async () => {
   const i18nFile = path.join(__dirname, 'seed', 'i18n.json');
   // Versions bloquées avec l'ancienne règle (dès 1 alerte) : reclassées selon le seuil actuel
   for (const v of await q("SELECT id, scan_detail FROM versions WHERE scan_status='flagged'").all()) {
-    const d = JSON.parse(v.scan_detail || '{}'), st = scanStatus(d.malicious || 0);
+    const d = JSON.parse(v.scan_detail || '{}'), st = d.real !== undefined ? scanStatus(d.real, d.malicious || 0) : d.engines ? scanStatus(d.engines.filter(e => !e.endsWith('[ignoré]')).length, d.malicious || 0) : (d.malicious || 0) >= 3 ? 'flagged' : 'minor';
     if (st !== 'flagged') await q('UPDATE versions SET scan_status=?, scan_detail=? WHERE id=?').run(st, JSON.stringify({ ...d, status: st }), v.id);
   }
   if (fs.existsSync(i18nFile) && !await setting('seed_i18n_1')) {
@@ -231,14 +231,21 @@ async function scan(sha256, file) {
     }
     if (!r.ok) return { status: 'error' };
     const at = (await r.json()).data.attributes, s = at.last_analysis_stats;
-    const engines = Object.entries(at.last_analysis_results || {}).filter(([, x]) => x.category === 'malicious').map(([k, x]) => k + (x.result ? ' (' + x.result + ')' : '')).slice(0, 10);
-    return { status: scanStatus(s.malicious), malicious: s.malicious, suspicious: s.suspicious, total: s.harmless + s.undetected + s.malicious + s.suspicious, engines };
+    const hits = Object.entries(at.last_analysis_results || {}).filter(([, x]) => x.category === 'malicious');
+    const real = hits.filter(([k, x]) => realHit(k, x.result));
+    return { status: scanStatus(real.length, hits.length), malicious: s.malicious, suspicious: s.suspicious, total: s.harmless + s.undetected + s.malicious + s.suspicious,
+      real: real.length, engines: hits.map(([k, x]) => k + (x.result ? ' (' + x.result + ')' : '') + (realHit(k, x.result) ? '' : ' [ignoré]')).slice(0, 10) };
   } catch { return { status: 'error' }; }
 }
-// Blocage seulement si au moins BLOCK_AT antivirus sur ~65 classent le fichier malveillant : une ou deux alertes isolées
-// (détections « génériques » ou heuristiques, « suspect ») sont presque toujours des faux positifs ; elles sont affichées, sans bloquer.
-const BLOCK_AT = Math.max(1, Number(env.VT_BLOCK_AT) || 3);
-const scanStatus = m => m >= BLOCK_AT ? 'flagged' : m > 0 ? 'minor' : 'clean';
+// Seules comptent les détections de vrais virus par des antivirus reconnus (les mieux notés par AV-TEST et AV-Comparatives) ;
+// les autres moteurs et les étiquettes « programme indésirable » (PUP, adware, riskware…) sont affichés mais ne bloquent jamais.
+const TRUSTED_AV = new Set(['Kaspersky', 'BitDefender', 'BitDefenderFalx', 'ESET-NOD32', 'Avast', 'Avast-Mobile', 'AVG', 'Microsoft', 'Sophos', 'Symantec',
+  'Symantec Mobile Insight', 'TrendMicro', 'TrendMicro-HouseCall', 'McAfee', 'McAfeeD', 'Trellix (ENS)', 'F-Secure', 'GData', 'Avira', 'Fortinet', 'DrWeb', 'Malwarebytes', 'Google']);
+const NOT_VIRUS = /\b(pup|pua|adware|riskware|not-a-virus|unwanted|potentially|hacktool|tool|grayware|greyware|optional|monitor|spr)\b|^(pup|pua|riskware|adware)[\/.:]/i;
+const realHit = (engine, label = '') => TRUSTED_AV.has(engine) && !NOT_VIRUS.test(label);
+// Blocage dès que 2 antivirus reconnus y voient un vrai virus ; une seule détection reconnue, ou seulement des alertes ignorées : affichée sans bloquer
+const BLOCK_AT = Math.max(1, Number(env.VT_BLOCK_AT) || 2);
+const scanStatus = (real, any = real) => real >= BLOCK_AT ? 'flagged' : any > 0 ? 'minor' : 'clean';
 // Version hébergée sur GitHub : si VirusTotal ne connaît pas le fichier, on le télécharge pour le lui envoyer
 async function scanVersion(v, upload = true) {
   if (!v.url) return scan(v.sha256, versionFile(v));
